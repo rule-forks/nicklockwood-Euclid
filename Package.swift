@@ -36,11 +36,11 @@ let package = Package(
     swiftLanguageModes: [.v6]
 )
 
-// The original's sources are unchanged: the steps that replace them add the rest of the canonical settings.
+// The original's sources are unchanged and import too little for member import visibility on Apple platforms:
+// the steps that replace them add it and the rest of the canonical settings.
 for target in package.targets where ![.system, .binary, .plugin, .macro, .test].contains(target.type) {
     target.swiftSettings =
         (target.swiftSettings ?? []) + [
-            .enableUpcomingFeature("MemberImportVisibility"),
             .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
             .enableUpcomingFeature("InferIsolatedConformances"),
             .enableExperimentalFeature("Lifetimes"),
