@@ -1,74 +1,43 @@
-[![PayPal](https://img.shields.io/badge/paypal-donate-blue.svg)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=UJWT2RWPE7VA8&source=url)
-[![Build](https://github.com/nicklockwood/Euclid/actions/workflows/build.yml/badge.svg)](https://github.com/nicklockwood/Euclid/actions/workflows/build.yml)
-[![Codecov](https://codecov.io/gh/nicklockwood/Euclid/graphs/badge.svg)](https://codecov.io/gh/nicklockwood/Euclid)
-[![Platforms](https://img.shields.io/badge/platforms-iOS%20|%20macOS%20|%20tvOS%20|%20watchOS%20|%20visionOS%20|%20Linux%20|%20WebAssembly-lightgray.svg)]()
-[![Swift 5.10](https://img.shields.io/badge/swift-5.10-red.svg?style=flat)](https://developer.apple.com/swift)
-[![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)](https://opensource.org/licenses/MIT)
-[![Mastodon](https://img.shields.io/badge/mastodon-@nicklockwood@mastodon.social-636dff.svg)](https://mastodon.social/@nicklockwood)
+# nicklockwood-Euclid
 
-![Screenshot](Euclid.png?raw=true)
+Building this package gives a work under the AGPL 3.0 (`LICENSE`) or under rule.codes' commercial licence, sold at https://rule.codes.
 
-- [Introduction](#introduction)
-- [Installation](#installation)
-- [Contributing](#contributing)
-- [Example](#example)
-- [Documentation](#documentation)
-- [Credits](#credits)
+A fork of `nicklockwood/Euclid`. Not affiliated with `nicklockwood`.
 
-# Introduction
+The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, to be given over rule.codes' packages. This fork is in preparation: its code is still the original's.
 
-Euclid is a Swift library for creating and manipulating 3D geometry using techniques such as extruding or "lathing" 2D paths to create solid 3D shapes, and CSG (Constructive Solid Geometry) to combine or subtract 2D or 3D shapes from one another.
-
-Euclid is the underlying implementation for the open source [ShapeScript scripting language](https://github.com/nicklockwood/ShapeScript) and ShapeScript [Mac](https://itunes.apple.com/app/id1441135869) and [iOS](https://apps.apple.com/app/id1606439346) apps. Anything you can build in ShapeScript can be replicated programmatically in Swift using this library.
-
-If you would like to support the development of Euclid, please consider buying a copy of ShapeScript (the app itself is free, but there is an in-app purchase to unlock some features). You can also donate directly to the project via PayPal:
-
-[![Donate via PayPal](https://www.paypalobjects.com/en_GB/i/btn/btn_donate_LG.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=UJWT2RWPE7VA8&source=url)
-
-
-# Installation
-
-Euclid is available as a Swift package or a dynamic framework that you can import into your Xcode project. You can install it manually, or by using Carthage or Swift Package Manager.
-
-**Note:** Building with Xcode requires Xcode 16+. Euclid runs on iOS 15+, macOS 12+, tvOS 15+, watchOS 9+ and visionOS 1.3+. The Swift package requires Swift 5.10+ and also supports Linux and WebAssembly (using SwiftWasm).
-
-To install using Carthage, add this to your Cartfile:
-
-```ogdl
-github "nicklockwood/Euclid" ~> 0.10.16
-```
-
-To install using Swift Package Manager, add this to the `dependencies:` section in your Package.swift file:
+Code that is written against the original builds against this package when its manifest changes the lines below. The module is still `Euclid`, and the original's own tests pass against it on Linux.
 
 ```swift
-.package(url: "https://github.com/nicklockwood/Euclid.git", .upToNextMinor(from: "0.10.16")),
+// The original
+.package(url: "https://github.com/nicklockwood/Euclid.git", from: "0.10.16")
+.product(name: "Euclid", package: "Euclid")
+
+// This fork
+.package(url: "https://github.com/rule-forks/nicklockwood-Euclid", branch: "main")
+.product(name: "Euclid", package: "nicklockwood-Euclid")
 ```
 
+On Apple platforms the manifest also declares at least version 27 for each platform it builds for, because this package does:
 
-# Contributing
+```swift
+platforms: [.macOS("27.0"), .iOS("27.0")]
+```
 
-Feel free to open an issue in Github if you have questions about how to use the library, or think you may have found a bug.
+SwiftPM names a package by the last part of its URL, so the `package:` name changes in every product the manifest takes from it. A target that takes the original by the name `"Euclid"` alone also changes to `.product(…)` as above: SwiftPM accepts the short name only where the package has the product's name.
 
-If you wish to contribute improvements to the documentation or the code itself, that's great! But please read the [CONTRIBUTING.md](CONTRIBUTING.md) file before submitting a pull request.
+Where another dependency still takes the original, the root package also sets a mirror, with the original's URL exactly as that dependency writes it, `.git` included:
 
+```sh
+swift package config set-mirror --original https://github.com/nicklockwood/Euclid.git --mirror https://github.com/rule-forks/nicklockwood-Euclid
+```
 
-# Example
+This works for a dependency that writes `.product(name: "Euclid", package: "Euclid")`. It does not work for one that writes `"Euclid"` alone, because SwiftPM then finds no package of that name; that dependency must change its manifest first. Without a mirror SwiftPM refuses two packages with the same module.
 
-See the included project for an example of how Euclid can be used in conjunction with SceneKit or RealityKit to generate and render a nontrivial 3D shape on iOS, including a volumetric RealityKit example for visionOS.
+Name the branch `main`: there are no version tags until rule.codes' packages have theirs. It builds with Swift 6.4. CocoaPods, Carthage and the Xcode project of the original are not part of this fork.
 
+No rule.codes package depends on this one.
 
-# Documentation
+## License
 
-
-Full documentation for all Euclid types and functions can be found [here](https://nicklockwood.github.io/Euclid/documentation/euclid/).
-
-
-# Credits
-
-The Euclid framework is primarily the work of [Nick Lockwood](https://github.com/nicklockwood).
-
-Special thanks go to [Evan Wallace](https://github.com/evanw/), whose [JavaScript CSG library](https://github.com/evanw/csg.js) provided the inspiration for Euclid in the first place, along with the BSP algorithm used for Euclid's CSG operations.
-
-Thanks also go to [Joseph Heck](https://github.com/heckj) for implementing the DocC documentation, [Andy Geers](https://github.com/andygeers) for several bug fixes and improvements, and [Patrick Goley](https://twitter.com/bitsbetweenbits) who first suggested "Euclid" for the library name.
-
-([Full list of contributors](https://github.com/nicklockwood/Euclid/graphs/contributors))
+This package's own code is under AGPL 3.0 only, in `LICENSE`. rule.codes sells a commercial licence for it at https://rule.codes. The sources, the tests and the documentation that come from the original are Nick Lockwood's and Euclid's contributors', under the MIT licence in `LICENSE-MIT`. Each file that comes from the original keeps its header.
