@@ -4,7 +4,7 @@ Building this package gives a work under the AGPL 3.0 (`LICENSE`) or under rule.
 
 A fork of `nicklockwood/Euclid`. Not affiliated with `nicklockwood`.
 
-The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, to be given over rule.codes' packages. This fork is in preparation: its code is still the original's.
+The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, to be given over rule.codes' packages. This fork is in preparation: its vectors, the trigonometry of its angles and the sRGB curve of its colours stand on rule.codes' packages, and the rest is still the original's code.
 
 Code that is written against the original builds against this package when its manifest changes the lines below. The module is still `Euclid`, and the original's own tests pass against it on Linux.
 

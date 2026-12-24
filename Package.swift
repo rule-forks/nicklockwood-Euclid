@@ -14,9 +14,19 @@ let package = Package(
     products: [
         .library(name: "Euclid", targets: ["Euclid"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/rule-codes/iec-61966-2-1", branch: "main"),
+        .package(url: "https://github.com/rule-codes/trigonometry", branch: "main"),
+        .package(url: "https://github.com/rule-codes/vector", branch: "main"),
+    ],
     targets: [
         .target(
             name: "Euclid",
+            dependencies: [
+                .product(name: "IEC 61966-2-1", package: "iec-61966-2-1"),
+                .product(name: "Trigonometry", package: "trigonometry"),
+                .product(name: "Vector", package: "vector"),
+            ],
             path: "Sources",
             swiftSettings: [
                 .swiftLanguageMode(.v5)

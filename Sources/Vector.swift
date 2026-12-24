@@ -29,18 +29,31 @@
 //  SOFTWARE.
 //
 
-import Foundation
+internal import Vector
 
 /// A distance or position in 3D space.
 /// - Note: Euclid doesn't have a 2D vector type. When working with primarily 2D shapes, such as
 ///   ``Path``s, you can omit the ``z`` component when constructing vector and it will default to zero.
 public struct Vector: Hashable, Sendable, AdditiveArithmetic {
+    var storage: Vector::Vector<3, Double>
+
     /// The X component of the vector.
-    public var x: Double
+    public var x: Double {
+        get { storage.x }
+        set { storage.x = newValue }
+    }
+
     /// The Y component of the vector.
-    public var y: Double
+    public var y: Double {
+        get { storage.y }
+        set { storage.y = newValue }
+    }
+
     /// The Z component of the vector.
-    public var z: Double
+    public var z: Double {
+        get { storage.z }
+        set { storage.z = newValue }
+    }
 
     /// Creates a vector from the values you provide.
     /// - Parameters:
@@ -48,9 +61,7 @@ public struct Vector: Hashable, Sendable, AdditiveArithmetic {
     ///   - y: The Y component of the vector.
     ///   - z: The Z component of the vector.
     public init(_ x: Double, _ y: Double, _ z: Double = 0) {
-        self.x = x
-        self.y = y
-        self.z = z
+        self.storage = .init(x: x, y: y, z: z)
     }
 }
 
@@ -228,51 +239,47 @@ public extension Vector {
 
     /// Returns a vector with all components inverted.
     static prefix func - (rhs: Vector) -> Vector {
-        .init(-rhs.x, -rhs.y, -rhs.z)
+        .init(storage: -rhs.storage)
     }
 
     /// Returns the componentwise sum of two vectors.
     static func + (lhs: Vector, rhs: Vector) -> Vector {
-        .init(lhs.x + rhs.x, lhs.y + rhs.y, lhs.z + rhs.z)
+        .init(storage: lhs.storage + rhs.storage)
     }
 
     /// Returns the componentwise difference between two vectors.
     static func - (lhs: Vector, rhs: Vector) -> Vector {
-        .init(lhs.x - rhs.x, lhs.y - rhs.y, lhs.z - rhs.z)
+        .init(storage: lhs.storage - rhs.storage)
     }
 
     /// Returns a vector with its components multiplied by the specified value.
     static func * (lhs: Vector, rhs: Double) -> Vector {
-        .init(lhs.x * rhs, lhs.y * rhs, lhs.z * rhs)
+        .init(storage: lhs.storage.scaled(by: rhs))
     }
 
     /// Returns a vector with its components multiplied by the specified value.
     static func * (lhs: Double, rhs: Vector) -> Vector {
-        .init(lhs * rhs.x, lhs * rhs.y, lhs * rhs.z)
+        rhs * lhs
     }
 
     /// Multiplies the components of the vector by the specified value.
     static func *= (lhs: inout Vector, rhs: Double) {
-        lhs.x *= rhs
-        lhs.y *= rhs
-        lhs.z *= rhs
+        lhs = lhs * rhs
     }
 
     /// Returns a vector with its components divided by the specified value.
     static func / (lhs: Vector, rhs: Double) -> Vector {
-        .init(lhs.x / rhs, lhs.y / rhs, lhs.z / rhs)
+        .init(storage: lhs.storage.divided(by: rhs))
     }
 
     /// Divides the components of the vector by the value you provide.
     static func /= (lhs: inout Vector, rhs: Double) {
-        lhs.x /= rhs
-        lhs.y /= rhs
-        lhs.z /= rhs
+        lhs = lhs / rhs
     }
 
     /// The magnitude of the vector.
     var length: Double {
-        lengthSquared.squareRoot()
+        storage.length
     }
 
     /// The square of the length of the vector. This is less expensive to compute than the length itself.
@@ -284,14 +291,14 @@ public extension Vector {
     /// - Parameter other: The vector with which to compute the dot product.
     /// - Returns: The dot product of the two vectors.
     func dot(_ other: Vector) -> Double {
-        x * other.x + y * other.y + z * other.z
+        storage.dot(other.storage)
     }
 
     /// Computes the cross-product of this vector and another.
     /// - Parameter other: The vector with which to compute the cross product.
     /// - Returns: Returns a vector that is orthogonal to the two vectors used to compute the cross product.
     func cross(_ other: Vector) -> Vector {
-        .init(y * other.z - z * other.y, z * other.x - x * other.z, x * other.y - y * other.x)
+        .init(storage: storage.cross(other.storage))
     }
 
     /// Returns whether two nonzero vectors are parallel, including opposite directions.
@@ -302,7 +309,7 @@ public extension Vector {
 
     /// A Boolean value that indicates whether the vector has a length of `1`.
     var isNormalized: Bool {
-        abs(lengthSquared - 1) < sqrt(epsilon)
+        abs(lengthSquared - 1) < epsilon.squareRoot()
     }
 
     /// Returns a normalized vector.
@@ -398,13 +405,19 @@ extension Vector: UnkeyedCodable {
     }
 
     init(from container: inout UnkeyedDecodingContainer) throws {
-        self.x = try container.decode(Double.self)
-        self.y = try container.decode(Double.self)
-        self.z = try container.decodeIfPresent(Double.self) ?? 0
+        try self.init(
+            container.decode(Double.self),
+            container.decode(Double.self),
+            container.decodeIfPresent(Double.self) ?? 0
+        )
     }
 }
 
 extension Vector {
+    init(storage: Vector::Vector<3, Double>) {
+        self.storage = storage
+    }
+
     func _quantized() -> Vector {
         .init(quantize(x), quantize(y), quantize(z))
     }

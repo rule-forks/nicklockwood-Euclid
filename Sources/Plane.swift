@@ -29,6 +29,8 @@
 //  SOFTWARE.
 //
 
+internal import Vector
+
 /// An infinite 2D plane in 3D space.
 public struct Plane: Hashable, Sendable {
     /// A surface normal vector, perpendicular to the plane.
@@ -181,19 +183,19 @@ public extension Plane {
             return nil
         }
 
-        let n1 = normal.components
-        let n2 = plane.normal.components
+        let n1 = normal.storage.components
+        let n2 = plane.normal.storage.components
 
         func findCommonPoint(_ a: Int, _ b: Int) -> Vector {
             // http://geomalgorithms.com/a05-_intersect-1.html
             let a1 = n1[a], b1 = n1[b]
             let a2 = n2[a], b2 = n2[b]
 
-            var result: [Double] = [0, 0, 0]
-            result[a] = (b2 * w - b1 * plane.w) / (a1 * b2 - a2 * b1)
-            result[b] = (a1 * plane.w - a2 * w) / (a1 * b2 - a2 * b1)
+            var result = Vector.zero
+            result.storage.components[a] = (b2 * w - b1 * plane.w) / (a1 * b2 - a2 * b1)
+            result.storage.components[b] = (a1 * plane.w - a2 * w) / (a1 * b2 - a2 * b1)
 
-            return Vector(result)
+            return result
         }
 
         let origin: Vector

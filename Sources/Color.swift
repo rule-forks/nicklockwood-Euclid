@@ -29,7 +29,7 @@
 //  SOFTWARE.
 //
 
-import Foundation
+internal import IEC_61966_2_1
 
 /// A color in sRGB with unpremultiplied alpha.
 ///
@@ -127,8 +127,7 @@ public extension Color {
     /// The result is for linear-light calculations or APIs that require linear RGB.
     func toLinear() -> Color {
         func decode(_ value: Double) -> Double {
-            let magnitude = abs(value)
-            let linear = magnitude <= 0.04045 ? magnitude / 12.92 : pow((magnitude + 0.055) / 1.055, 2.4)
+            let linear = IEC.`61966`.`2`.`1`.SRGB.TransferFunction.linear(abs(value))
             return value < 0 ? -linear : linear
         }
         return .init(red: decode(red), green: decode(green), blue: decode(blue), alpha: alpha)
@@ -138,8 +137,7 @@ public extension Color {
     /// Use this to return linear-light calculation results to the usual color representation.
     func toSRGB() -> Color {
         func encode(_ value: Double) -> Double {
-            let magnitude = abs(value)
-            let encoded = magnitude <= 0.0031308 ? magnitude * 12.92 : 1.055 * pow(magnitude, 1 / 2.4) - 0.055
+            let encoded = IEC.`61966`.`2`.`1`.SRGB.TransferFunction.encoded(abs(value))
             return value < 0 ? -encoded : encoded
         }
         return .init(red: encode(red), green: encode(green), blue: encode(blue), alpha: alpha)

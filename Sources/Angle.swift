@@ -29,7 +29,7 @@
 //  SOFTWARE.
 //
 
-import Foundation
+internal import Trigonometry
 
 /// An angle or 2D rotation.
 public struct Angle: Hashable, Comparable, Sendable, AdditiveArithmetic {
@@ -91,7 +91,7 @@ public func abs(_ angle: Angle) -> Angle {
 /// - Returns: The trigonometric cosine of the angle.
 @_disfavoredOverload
 public func cos(_ angle: Angle) -> Double {
-    cos(angle.radians)
+    Double.cos(angle.radians)
 }
 
 /// Computes the trigonometric sine of an angle.
@@ -99,7 +99,7 @@ public func cos(_ angle: Angle) -> Double {
 /// - Returns: The trigonometric sine of the angle.
 @_disfavoredOverload
 public func sin(_ angle: Angle) -> Double {
-    sin(angle.radians)
+    Double.sin(angle.radians)
 }
 
 /// Computes the trigonometric tangent of an angle.
@@ -107,7 +107,7 @@ public func sin(_ angle: Angle) -> Double {
 /// - Returns: The trigonometric tangent of the angle.
 @_disfavoredOverload
 public func tan(_ angle: Angle) -> Double {
-    tan(angle.radians)
+    Double.tan(angle.radians)
 }
 
 public extension Angle {
@@ -157,19 +157,19 @@ public extension Angle {
     /// Creates an angle representing the trigonometric arc cosine of the value you provide.
     /// - Parameter cos: The cosine value to use to calculate the angle.
     static func acos(_ cos: Double) -> Angle {
-        .radians(Foundation.acos(min(1, max(-1, cos))))
+        .radians(Double.acos(min(1, max(-1, cos))))
     }
 
     /// Creates an angle representing the trigonometric arc sine of the value you provide.
     /// - Parameter sin: The sine value to use to calculate the angle.
     static func asin(_ sin: Double) -> Angle {
-        .radians(Foundation.asin(min(1, max(-1, sin))))
+        .radians(Double.asin(min(1, max(-1, sin))))
     }
 
     /// Creates an angle representing the trigonometric arc tangent of the value you provide.
     /// - Parameter tan: The tangent value to use to calculate the angle.
     static func atan(_ tan: Double) -> Angle {
-        .radians(Foundation.atan(tan))
+        .radians(Double.atan(tan))
     }
 
     /// Creates an angle representing the trigonometric arc tangent of the vector you provide.
@@ -177,7 +177,7 @@ public extension Angle {
     ///   - y: The Y component of the input vector
     ///   - x: The X component of the input vector
     static func atan2(y: Double, x: Double) -> Angle {
-        .radians(Foundation.atan2(y, x))
+        .radians(Double.atan2(y, x))
     }
 
     /// Returns the sum of two angles.
