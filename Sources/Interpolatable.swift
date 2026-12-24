@@ -70,6 +70,8 @@ extension SIMD4: Interpolatable where Scalar: BinaryFloatingPoint {
 #endif
 
 extension Vector: Interpolatable {
+    @inlinable
+    @inline(always)
     public func interpolated(with other: Vector, by t: Double) -> Vector {
         t == 0.5 ? (self + other) * 0.5 : self + (other - self).scaled(by: t)
     }

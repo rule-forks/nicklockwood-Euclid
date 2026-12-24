@@ -57,6 +57,7 @@ extension Vector: PointComparable {
         self
     }
 
+    @inlinable
     public func distance(from point: Vector) -> Double {
         (self - point).length
     }
@@ -87,10 +88,12 @@ extension PathPoint: PointComparable {
 }
 
 extension Line: PointComparable {
+    @inlinable
     public func nearestPoint(to point: Vector) -> Vector {
         origin + direction * (point - origin).dot(direction)
     }
 
+    @inlinable
     public func distance(from point: Vector) -> Double {
         direction.cross(point - origin).length
     }
@@ -112,10 +115,12 @@ extension LineSegment: PointComparable {
 }
 
 extension Plane: PointComparable {
+    @inlinable
     public func nearestPoint(to point: Vector) -> Vector {
         point - normal * point.signedDistance(from: self)
     }
 
+    @inlinable
     public func distance(from point: Vector) -> Double {
         abs(point.signedDistance(from: self))
     }

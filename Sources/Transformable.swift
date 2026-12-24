@@ -362,6 +362,8 @@ extension Vector: Transformable {
         [x * scale.x, y * scale.y, z * scale.z]
     }
 
+    @inlinable
+    @inline(always)
     public func scaled(by factor: Double) -> Vector {
         self * factor
     }

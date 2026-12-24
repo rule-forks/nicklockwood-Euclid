@@ -83,6 +83,8 @@ extension Bounds: PlaneComparable {
 }
 
 extension Vector: PlaneComparable {
+    @inlinable
+    @inline(always)
     public func signedDistance(from plane: Plane) -> Double {
         plane.normal.dot(self) - plane.w
     }

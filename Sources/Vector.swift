@@ -29,30 +29,31 @@
 //  SOFTWARE.
 //
 
-internal import Vector
+public import Vector
 
 /// A distance or position in 3D space.
 /// - Note: Euclid doesn't have a 2D vector type. When working with primarily 2D shapes, such as
 ///   ``Path``s, you can omit the ``z`` component when constructing vector and it will default to zero.
 public struct Vector: Hashable, Sendable, AdditiveArithmetic {
+    @usableFromInline
     var storage: Vector::Vector<3, Double>
 
     /// The X component of the vector.
     public var x: Double {
-        get { storage.x }
-        set { storage.x = newValue }
+        @inlinable @inline(always) get { storage.x }
+        @inlinable @inline(always) set { storage.x = newValue }
     }
 
     /// The Y component of the vector.
     public var y: Double {
-        get { storage.y }
-        set { storage.y = newValue }
+        @inlinable @inline(always) get { storage.y }
+        @inlinable @inline(always) set { storage.y = newValue }
     }
 
     /// The Z component of the vector.
     public var z: Double {
-        get { storage.z }
-        set { storage.z = newValue }
+        @inlinable @inline(always) get { storage.z }
+        @inlinable @inline(always) set { storage.z = newValue }
     }
 
     /// Creates a vector from the values you provide.
@@ -60,6 +61,8 @@ public struct Vector: Hashable, Sendable, AdditiveArithmetic {
     ///   - x: The X component of the vector.
     ///   - y: The Y component of the vector.
     ///   - z: The Z component of the vector.
+    @inlinable
+    @inline(always)
     public init(_ x: Double, _ y: Double, _ z: Double = 0) {
         self.storage = .init(x: x, y: y, z: z)
     }
@@ -114,6 +117,7 @@ extension Vector: Codable {
 extension Vector: Comparable {
     /// Returns whether the leftmost vector has the lower value.
     /// This provides a stable order when sorting collections of vectors.
+    @inlinable
     public static func < (lhs: Vector, rhs: Vector) -> Bool {
         if lhs.x < rhs.x {
             return true
@@ -130,11 +134,13 @@ extension Vector: Comparable {
 }
 
 /// Returns a new vector that represents the minimum of the components of the two vectors.
+@inlinable
 public func min(_ lhs: Vector, _ rhs: Vector) -> Vector {
     .init(min(lhs.x, rhs.x), min(lhs.y, rhs.y), min(lhs.z, rhs.z))
 }
 
 /// Returns a new vector representing the maximum of the components of the two vectors.
+@inlinable
 public func max(_ lhs: Vector, _ rhs: Vector) -> Vector {
     .init(max(lhs.x, rhs.x), max(lhs.y, rhs.y), max(lhs.z, rhs.z))
 }
@@ -238,58 +244,78 @@ public extension Vector {
     }
 
     /// Returns a vector with all components inverted.
+    @inlinable
+    @inline(always)
     static prefix func - (rhs: Vector) -> Vector {
         .init(storage: -rhs.storage)
     }
 
     /// Returns the componentwise sum of two vectors.
+    @inlinable
+    @inline(always)
     static func + (lhs: Vector, rhs: Vector) -> Vector {
         .init(storage: lhs.storage + rhs.storage)
     }
 
     /// Returns the componentwise difference between two vectors.
+    @inlinable
+    @inline(always)
     static func - (lhs: Vector, rhs: Vector) -> Vector {
         .init(storage: lhs.storage - rhs.storage)
     }
 
     /// Returns a vector with its components multiplied by the specified value.
+    @inlinable
+    @inline(always)
     static func * (lhs: Vector, rhs: Double) -> Vector {
         .init(storage: lhs.storage.scaled(by: rhs))
     }
 
     /// Returns a vector with its components multiplied by the specified value.
+    @inlinable
+    @inline(always)
     static func * (lhs: Double, rhs: Vector) -> Vector {
         rhs * lhs
     }
 
     /// Multiplies the components of the vector by the specified value.
+    @inlinable
+    @inline(always)
     static func *= (lhs: inout Vector, rhs: Double) {
         lhs = lhs * rhs
     }
 
     /// Returns a vector with its components divided by the specified value.
+    @inlinable
+    @inline(always)
     static func / (lhs: Vector, rhs: Double) -> Vector {
         .init(storage: lhs.storage.divided(by: rhs))
     }
 
     /// Divides the components of the vector by the value you provide.
+    @inlinable
+    @inline(always)
     static func /= (lhs: inout Vector, rhs: Double) {
         lhs = lhs / rhs
     }
 
     /// The magnitude of the vector.
+    @inlinable
     var length: Double {
-        storage.length
+        @inline(always) get { storage.length }
     }
 
     /// The square of the length of the vector. This is less expensive to compute than the length itself.
+    @inlinable
     var lengthSquared: Double {
-        dot(self)
+        @inline(always) get { dot(self) }
     }
 
     /// Computes the dot-product of this vector and another.
     /// - Parameter other: The vector with which to compute the dot product.
     /// - Returns: The dot product of the two vectors.
+    @inlinable
+    @inline(always)
     func dot(_ other: Vector) -> Double {
         storage.dot(other.storage)
     }
@@ -297,6 +323,8 @@ public extension Vector {
     /// Computes the cross-product of this vector and another.
     /// - Parameter other: The vector with which to compute the cross product.
     /// - Returns: Returns a vector that is orthogonal to the two vectors used to compute the cross product.
+    @inlinable
+    @inline(always)
     func cross(_ other: Vector) -> Vector {
         .init(storage: storage.cross(other.storage))
     }
@@ -314,6 +342,7 @@ public extension Vector {
 
     /// Returns a normalized vector.
     /// - Returns: The normalized vector (with a length of `1`) or the ``zero`` vector if the length is `0`.
+    @inlinable
     func normalized() -> Vector {
         direction ?? .zero
     }
@@ -337,6 +366,8 @@ public extension Vector {
     /// - Parameters:
     ///   - other: The vector to interpolate towards.
     ///   - t: The normalized extent of interpolation, from 0 to 1.
+    @inlinable
+    @inline(always)
     func lerp(_ other: Vector, _ t: Double) -> Vector {
         interpolated(with: other, by: t)
     }
@@ -356,6 +387,7 @@ public extension Vector {
     /// Returns the nearest point on the specified plane to the vector (representing a position in space).
     /// - Parameter plane: The plane to project onto.
     /// - Returns: The nearest point in 3D space that lies on the plane.
+    @inlinable
     func projected(onto plane: Plane) -> Vector {
         plane.nearestPoint(to: self)
     }
@@ -377,6 +409,7 @@ public extension Vector {
     /// Returns the nearest point on the specified line to the vector (representing a position in space).
     /// - Parameter line: The line to project onto.
     /// - Returns: The nearest point in 3D space that lies on the line.
+    @inlinable
     func projected(onto line: Line) -> Vector {
         line.nearestPoint(to: self)
     }
@@ -414,6 +447,8 @@ extension Vector: UnkeyedCodable {
 }
 
 extension Vector {
+    @inlinable
+    @inline(always)
     init(storage: Vector::Vector<3, Double>) {
         self.storage = storage
     }
@@ -422,11 +457,13 @@ extension Vector {
         .init(quantize(x), quantize(y), quantize(z))
     }
 
+    @inlinable
     var direction: Vector? {
         lengthAndDirection.direction
     }
 
     /// The length and direction of the vector
+    @inlinable
     var lengthAndDirection: (length: Double, direction: Vector?) {
         let length = length
         // TODO: is finite check actually needed?
