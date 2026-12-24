@@ -430,6 +430,7 @@ public extension MeshResource {
     }
 
     /// Asynchronously creates a triangle mesh resource, preserving vertex colors on supported platforms.
+    @concurrent
     nonisolated static func generate(triangles mesh: Mesh) async throws -> MeshResource {
         #if compiler(>=6)
         if #available(macOS 15.0, iOS 18.0, visionOS 2.0, *), mesh.hasVertexColors {
@@ -470,6 +471,7 @@ public extension ModelEntity {
     /// - Parameters:
     ///   - mesh: The mesh to convert into a RealityKit model entity.
     ///   - materialLookup: A closure to map the polygon material to a RealityKit material.
+    @concurrent
     nonisolated convenience init(_ mesh: Mesh, materialLookup: MaterialProvider? = nil) async throws {
         try await self.init(triangles: mesh, materialLookup: materialLookup)
     }
@@ -494,6 +496,7 @@ public extension ModelEntity {
     /// - Parameters:
     ///   - mesh: The mesh to convert into a RealityKit model entity.
     ///   - materialLookup: A closure to map the polygon material to a RealityKit material.
+    @concurrent
     nonisolated convenience init(triangles mesh: Mesh, materialLookup: MaterialProvider? = nil) async throws {
         let resource = try await MeshResource.generate(triangles: mesh)
         let materials = try await mesh.triangleMaterialList(for: materialLookup)
@@ -520,6 +523,7 @@ public extension ModelEntity {
     /// - Parameters:
     ///   - mesh: The mesh to convert into a RealityKit model entity.
     ///   - materialLookup: A closure to map the polygon material to a RealityKit material.
+    @concurrent
     nonisolated convenience init(polygons mesh: Mesh, materialLookup: MaterialProvider? = nil) async throws {
         let descriptor = MeshDescriptor(polygons: mesh)
         let resource = try await MeshResource.generate(from: [descriptor])
@@ -547,6 +551,7 @@ public extension ModelEntity {
     /// - Parameters:
     ///   - mesh: The mesh to convert into a RealityKit model entity.
     ///   - materialLookup: A closure to map the polygon material to a RealityKit material.
+    @concurrent
     nonisolated convenience init(quads mesh: Mesh, materialLookup: MaterialProvider? = nil) async throws {
         let descriptor = MeshDescriptor(quads: mesh)
         let resource = try await MeshResource.generate(from: [descriptor])
@@ -977,6 +982,7 @@ public extension Mesh {
     /// - Parameters:
     ///   - meshResource: The `MeshResource` to convert into a mesh.
     ///   - materials: An array of materials to apply to the mesh.
+    @concurrent
     init(_ meshResource: MeshResource, materials: [Polygon.Material?] = []) async {
         let contents = await Mesh.contents(of: meshResource)
         let materials = MaterialList(values: materials)
@@ -1028,6 +1034,7 @@ public extension Mesh {
     /// - Parameters:
     ///   - modelEntity: The `ModelEntity` to convert into a mesh.
     ///   - materialLookup: An optional closure to map the RealityKit materials to Euclid materials.
+    @concurrent
     init(_ modelEntity: ModelEntity, materialLookup: RealityKitMaterialProvider? = nil) async {
         guard let snapshot = await Mesh.snapshot(
             modelEntity: modelEntity,
