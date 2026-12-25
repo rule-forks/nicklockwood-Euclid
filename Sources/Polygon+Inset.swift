@@ -17,41 +17,20 @@ public extension Polygon {
         by distance: Double,
         isCancelled: CancellationHandler = { false }
     ) -> Polygon? {
-        let source = vertices
-        let count = source.count
-        var v1 = source[count - 1]
-        var v2 = source[0]
-        var p1p2 = v2.position - v1.position
-        var n1: Vector!
-        var insetVertices = [Vertex]()
-        insetVertices.reserveCapacity(count)
-        for i in 0 ..< count {
-            guard !i.isMultiple(of: cancellationCheckInterval) || !isCancelled() else {
-                return nil
-            }
-            v1 = v2
-            v2 = i < count - 1 ? source[i + 1] : source[0]
-            let p0p1 = p1p2
-            p1p2 = v2.position - v1.position
-            let faceNormal = plane.normal
-            let n0 = n1 ?? p0p1.cross(faceNormal).normalized()
-            n1 = p1p2.cross(faceNormal).normalized()
-            // TODO: do we need to inset texcoord as well? If so, by how much?
-            let normal = (n0 + n1).normalized()
-            insetVertices.append(v1.translated(by: normal * -(distance / n0.dot(normal))))
+        let inset = OutlineInset(plane: plane, distance: distance)
+        guard
+            let corners = inset.outlines([vertices.map(\.position)], rule: .nonzero, isCancelled: isCancelled)?
+                .max(by: { $0.map(\.position).vectorArea.lengthSquared < $1.map(\.position).vectorArea.lengthSquared })
+        else { return nil }
+        let vertices = corners.map { corner in
+            let (from, to) = (vertices[corner.from], vertices[corner.to])
+            return (corner.share == 0 ? from : from.lerp(to, corner.share)).withPosition(corner.position)
         }
-        let inset = resolveInsetIntersections(
-            in: insetVertices,
-            isClosed: true,
-            normal: plane.normal,
-            position: { (vertex: Vertex) in vertex.position },
-            interpolate: { (a: Vertex, b: Vertex, t: Double) in a.lerp(b, t) }
-        ).dropLast()
-        guard inset.count > 2, !verticesAreDegenerate(inset) else {
+        guard vertices.count > 2, !verticesAreDegenerate(vertices) else {
             return nil
         }
         return Polygon(
-            unchecked: Array(inset),
+            unchecked: vertices,
             plane: plane,
             isConvex: nil,
             sanitizeNormals: false,

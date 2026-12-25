@@ -61,7 +61,16 @@ public extension Path {
         _ paths: some Collection<Path>,
         isCancelled: CancellationHandler = { false }
     ) -> Path? {
-        csg(paths, using: { .union($0, isCancelled: isCancelled) }, isCancelled: isCancelled)
+        csg(
+            paths,
+            using: { regions in
+                let all = Outline.Region(subpaths: regions.flatMap(\.subpaths))
+                return Outline.operation { () throws(Outline.Region.Error) in
+                    try all.simplified(rule: .nonzero, tolerance: Outline.tolerance, isCancelled: isCancelled)
+                }
+            },
+            isCancelled: isCancelled
+        )
     }
 
     /// Subtracts the filled areas of all subsequent paths from the first path.
@@ -74,7 +83,16 @@ public extension Path {
         _ paths: some Collection<Path>,
         isCancelled: CancellationHandler = { false }
     ) -> Path? {
-        csg(paths, using: { .difference($0, isCancelled: isCancelled) }, isCancelled: isCancelled)
+        csg(
+            paths,
+            using: { regions in
+                let rest = Outline.Region(subpaths: regions.dropFirst().flatMap(\.subpaths))
+                return Outline.operation { () throws(Outline.Region.Error) in
+                    try regions[0].subtracting(rest, rule: .nonzero, tolerance: Outline.tolerance, isCancelled: isCancelled)
+                }
+            },
+            isCancelled: isCancelled
+        )
     }
 
     /// Intersects the filled areas of a collection of paths.
@@ -87,7 +105,24 @@ public extension Path {
         _ paths: some Collection<Path>,
         isCancelled: CancellationHandler = { false }
     ) -> Path? {
-        csg(paths, using: { .intersection($0, isCancelled: isCancelled) }, isCancelled: isCancelled)
+        csg(
+            paths,
+            using: { regions in
+                Outline.operation { () throws(Outline.Region.Error) in
+                    var shared = regions[0]
+                    for region in regions.dropFirst() {
+                        shared = try shared.intersection(
+                            region,
+                            rule: .nonzero,
+                            tolerance: Outline.tolerance,
+                            isCancelled: isCancelled
+                        )
+                    }
+                    return shared
+                }
+            },
+            isCancelled: isCancelled
+        )
     }
 
     /// Forms the symmetric difference of the filled areas of a collection of paths.
@@ -100,7 +135,16 @@ public extension Path {
         _ paths: some Collection<Path>,
         isCancelled: CancellationHandler = { false }
     ) -> Path? {
-        csg(paths, using: { .symmetricDifference($0, isCancelled: isCancelled) }, isCancelled: isCancelled)
+        csg(
+            paths,
+            using: { regions in
+                let all = Outline.Region(subpaths: regions.flatMap(\.subpaths))
+                return Outline.operation { () throws(Outline.Region.Error) in
+                    try all.simplified(rule: .evenodd, tolerance: Outline.tolerance, isCancelled: isCancelled)
+                }
+            },
+            isCancelled: isCancelled
+        )
     }
 
     /// Returns the boundary of the convex hull of two closed, coplanar paths.
@@ -116,9 +160,14 @@ public extension Path {
         of paths: some Collection<Path>,
         isCancelled: CancellationHandler = { false }
     ) -> Path? {
-        csg(paths, preservingCurvature: false, using: {
-            .convexHull(of: $0, isCancelled: isCancelled)
-        }, isCancelled: isCancelled)
+        csg(
+            paths,
+            preservingCurvature: false,
+            using: { regions in
+                Outline.piece(regions.flatMap(\.subpaths).flatMap(Outline.corners)).flatMap(Outline.region)
+            },
+            isCancelled: isCancelled
+        )
     }
 
     /// Returns the planar convex hull of a collection of points.
@@ -174,10 +223,16 @@ public extension Path {
         guard vertices.allSatisfy({ !isCancelled() && plane.intersects($0.position) }) else {
             return isCancelled() ? .empty : nil
         }
-        let mesh = Mesh.convexHull(of: vertices, isCancelled: isCancelled)
+        let outline = Outline(plane: (normal ?? plane.normal).dot(plane.normal) < 0 ? plane.inverted() : plane)
+        guard
+            let hull = Outline.piece(vertices.map { outline.flat.flattenPoint($0.position) })
+                .flatMap(Outline.region)
+        else { return nil }
+        let path = outline.path(hull, corners: vertices.map(\.position))
         if isCancelled() { return .empty }
-        let facing = (normal ?? plane.normal).dot(plane.normal) < 0 ? -plane.normal : plane.normal
-        return union(mesh.polygons.filter { $0.plane.normal.dot(facing) > 0 }.map(Path.init), isCancelled: isCancelled)
+        guard vertices.contains(where: { $0.color != .white }) else { return path }
+        let colors = Dictionary(vertices.map { ($0.position, $0.color) }, uniquingKeysWith: { first, _ in first })
+        return path.mapPoints { $0.withColor(colors[$0.position] ?? .white) }
     }
 
     /// Returns the boundary of the Minkowski sum of two closed, coplanar paths.
@@ -205,26 +260,17 @@ public extension Path {
         var result = first.translated(by: -offset)
         for path in paths.dropFirst() {
             let rhs = path.translated(by: -offset)
-            guard let boundary = csg([result, rhs], preservingCurvature: false, using: { meshes in
-                let result = meshes[0], mesh = meshes[1]
-                guard !isCancelled(), let normal = result.polygons.first?.plane.normal else { return .empty }
-                // Decompose filled regions before summing, preserving concavities and holes.
-                let lhs = result.polygons.filter { $0.plane.normal.dot(normal) > 0 }
-                    .tessellate(isCancelled: isCancelled)
-                let rhs = mesh.polygons.filter { $0.plane.normal.dot(normal) > 0 }
-                    .tessellate(isCancelled: isCancelled)
-                var components = [Mesh]()
-                for a in lhs {
-                    for b in rhs {
-                        guard !isCancelled() else { return .empty }
-                        let vertices = a.vertices.flatMap { a in
-                            b.vertices.map { b in Vertex(a.position + b.position, color: a.color * b.color) }
-                        }
-                        components.append(.convexHull(of: vertices, isCancelled: isCancelled))
-                    }
-                }
-                return .union(components, isCancelled: isCancelled)
-            }, isCancelled: isCancelled) else { return nil }
+            guard
+                let boundary = csg(
+                    [result, rhs],
+                    preservingCurvature: false,
+                    isSum: true,
+                    using: { regions in
+                        Outline.sum(regions[0], regions[1], isCancelled: isCancelled)
+                    },
+                    isCancelled: isCancelled
+                )
+            else { return nil }
             result = boundary.restoringMinkowskiCurvature(from: result, rhs, isCancelled: isCancelled)
             guard !isCancelled() else { return .empty }
         }
@@ -766,10 +812,11 @@ private extension Path {
         return isCancelled() ? .empty : Path(unchecked: .subpaths(subpaths), plane: plane)
     }
 
-    static func csg(
-        _ paths: some Collection<Path>,
+    fileprivate static func csg(
+        _ paths: some Swift.Collection<Path>,
         preservingCurvature: Bool = true,
-        using operation: ([Mesh]) -> Mesh,
+        isSum: Bool = false,
+        using operation: ([Outline.Region]) -> Outline.Region?,
         isCancelled: CancellationHandler
     ) -> Path? {
         guard paths.contains(where: { !$0.isEmpty }) else {
@@ -778,44 +825,53 @@ private extension Path {
         guard let plane = csgPlane(for: paths, isCancelled: isCancelled) else {
             return isCancelled() ? .empty : nil
         }
-        var meshes = [Mesh]()
+        let outline = Outline(plane: plane)
+        var regions = [Outline.Region]()
         for path in paths {
-            if isCancelled() {
-                return .empty
-            }
-            // Both faces are needed so planar meshes bound a filled region for BSP clipping.
-            meshes.append(.fill(path, faces: .frontAndBack, isCancelled: isCancelled))
+            guard let region = outline.region(path, isCancelled: isCancelled) else { return .empty }
+            regions.append(region)
         }
-        let mesh = operation(meshes)
-        guard !isCancelled() else {
+        guard let region = operation(regions), !isCancelled() else {
             return .empty
         }
-        // Extract only one side, avoiding cancellation of the coincident front and back edges.
-        var polygons = mesh.polygons.filter { $0.plane.normal.dot(plane.normal) > 0 }
-        polygons = polygons.mergingVertices(withPrecision: epsilon, isCancelled: isCancelled)
-        // Edge insertion interpolates positions, so weld again before matching exact endpoints.
-        polygons = polygons.insertingEdgeVertices(
-            with: polygons.holeEdges(isCancelled: isCancelled),
-            isCancelled: isCancelled
-        ).mergingVertices(withPrecision: epsilon, isCancelled: isCancelled)
-        guard !isCancelled() else {
-            return .empty
+        var boundary = outline.path(region, corners: isSum ? [] : paths.flatMap { $0.points.map(\.position) })
+        if paths.contains(where: \.hasColors) {
+            let edges =
+                isSum
+                ? summedEdges(Array(paths), normal: plane.normal)
+                : paths.filter(\.hasColors).flatMap { $0.boundaryEdges(normal: plane.normal) }
+            boundary = boundary.applyingBoundaryAttributes(from: edges, normal: plane.normal, isCancelled: isCancelled)
+                .mapPoints { $0.withColor($0.color ?? .white) }
         }
-        let source = Path(subpaths: paths.flatMap(\.subpaths))
-        var boundary = Path(unchecked: .subpaths(polygons.outlinePaths), plane: polygons.first?.plane ?? plane)
         if preservingCurvature {
-            boundary = boundary.restoringCurvature(from: source)
-        }
-        if source.points.contains(where: { $0.color != nil }) {
-            var colors = [Vector: Color]()
-            for polygon in polygons {
-                for vertex in polygon.vertices {
-                    colors[vertex.position] = colors[vertex.position] ?? vertex.color
-                }
-            }
-            boundary = boundary.mapPoints { $0.withColor(colors[$0.position]) }
+            boundary = boundary.restoringCurvature(from: Path(subpaths: paths.flatMap(\.subpaths)))
         }
         return isCancelled() ? .empty : boundary
+    }
+
+    fileprivate func boundaryEdges(normal: Vector, offset: Vector = .zero, tint: Color = .white) -> [BoundaryEdge] {
+        subpaths.flatMap { subpath in
+            zip(subpath.points, subpath.points.dropFirst()).map { a, b in
+                let start = Vertex(a.position + offset, normal, nil, (a.color ?? .white) * tint)
+                let end = Vertex(b.position + offset, normal, nil, (b.color ?? .white) * tint)
+                return BoundaryEdge(
+                    start: start.position,
+                    end: end.position,
+                    sourceStart: start,
+                    sourceEnd: end,
+                    faceNormal: normal,
+                    hasColor: true
+                )
+            }
+        }
+    }
+
+    fileprivate static func summedEdges(_ paths: [Path], normal: Vector) -> [BoundaryEdge] {
+        [(paths[0], paths[1]), (paths[1], paths[0])].flatMap { source, other in
+            other.subpaths.flatMap { $0.points.dropLast() }.flatMap { corner in
+                source.boundaryEdges(normal: normal, offset: corner.position, tint: corner.color ?? .white)
+            }
+        }
     }
 }
 

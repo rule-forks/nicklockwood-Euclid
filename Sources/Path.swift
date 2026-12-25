@@ -1862,6 +1862,20 @@ extension Collection<Polygon> {
     }
 }
 
+extension [PathPoint] {
+    func rotatedToCanonicalStart() -> [PathPoint] {
+        guard first?.position == last?.position else {
+            return self
+        }
+        let points = dropLast()
+        guard let startIndex = points.indices.min(by: { self[$0].position < self[$1].position }) else {
+            return self
+        }
+        let rotated = Array(self[startIndex..<points.endIndex] + self[points.startIndex..<startIndex])
+        return rotated + [rotated[0]]
+    }
+}
+
 private extension [PathPoint] {
     var startJoinTolerance: Double {
         guard let first, let second = dropFirst().first else { return 0 }
@@ -1877,18 +1891,6 @@ private extension [PathPoint] {
         guard let first, let last else { return false }
         let tolerance = Swift.min(startJoinTolerance, endJoinTolerance)
         return first.position.isApproximatelyEqual(to: last.position, absoluteTolerance: tolerance)
-    }
-
-    func rotatedToCanonicalStart() -> [PathPoint] {
-        guard first?.position == last?.position else {
-            return self
-        }
-        let points = dropLast()
-        guard let startIndex = points.indices.min(by: { self[$0].position < self[$1].position }) else {
-            return self
-        }
-        let rotated = Array(self[startIndex ..< points.endIndex] + self[points.startIndex ..< startIndex])
-        return rotated + [rotated[0]]
     }
 
     func withOrientations(faceNormal: Vector?) -> [PathPoint] {

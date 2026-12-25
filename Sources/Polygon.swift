@@ -30,6 +30,11 @@
 //
 
 import Foundation
+internal import Index
+internal import Mesh
+internal import Ordinal
+internal import Point
+internal import Polygon
 
 /// A polygon in 3D space.
 ///
@@ -388,6 +393,9 @@ public extension Polygon {
         if maxSides == 3 {
             return polygons
         }
+        if maxSides == .max, let convex = convexPieces(joining: polygons) {
+            return convex
+        }
         return polygons.coplanarDetessellate(
             ensureConvex: true,
             maxSides: maxSides,
@@ -491,6 +499,31 @@ public extension Polygon {
             ]
         default:
             return [self]
+        }
+    }
+}
+
+extension Polygon {
+    fileprivate func convexPieces(joining triangles: [Polygon]) -> [Polygon]? {
+        var numbers = [Vertex: Int]()
+        for (index, vertex) in vertices.enumerated() { numbers[vertex] = index }
+        let faces = triangles.compactMap { triangle -> Polygon::Polygon<Index::Index<Vertex>>? in
+            let corners = triangle.vertices.compactMap { numbers[$0].map { Index::Index<Vertex>(_unchecked: Ordinal::Ordinal(UInt($0))) } }
+            return corners.count == 3 ? Polygon::Polygon(corners[0], corners[1], corners[2]) : nil
+        }
+        guard faces.count == triangles.count,
+            let joined = try? Mesh::Mesh(vertices: vertices, faces: faces)
+                .joined(within: planeEpsilon, position: { Point::Point(coordinates: $0.position.storage) })
+        else { return nil }
+        return joined.faces.map { face in
+            Polygon(
+                unchecked: face.vertices.map { vertices[Int(bitPattern: $0)] },
+                plane: plane,
+                isConvex: nil,
+                sanitizeNormals: false,
+                material: material,
+                id: id
+            )
         }
     }
 }

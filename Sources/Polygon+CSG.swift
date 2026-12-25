@@ -6,6 +6,11 @@
 //  Copyright © 2023 Nick Lockwood. All rights reserved.
 //
 
+internal import Magnitude
+internal import Plane
+internal import Point
+internal import Polygon
+
 public extension Polygon {
     /// Callback used to cancel a long-running operation.
     /// - Returns: `true` if operation should be cancelled, or `false` otherwise.
@@ -21,14 +26,55 @@ public extension Polygon {
         along plane: Plane,
         _ isCancelled: CancellationHandler = { false }
     ) -> (front: [Polygon], back: [Polygon]) {
-        var id = 0
-        var coplanar = [Polygon](), front = [Polygon](), back = [Polygon]()
-        split(along: plane, &coplanar, &front, &back, &id, isCancelled)
-        for polygon in coplanar {
-            plane.normal.dot(polygon.plane.normal) > 0 ?
-                front.append(polygon) : back.append(polygon)
+        guard !isCancelled() else { return ([], []) }
+        switch compare(with: plane) {
+        case .front: return ([self], [])
+        case .back: return ([], [self])
+        case .coplanar: return plane.normal.dot(self.plane.normal) > 0 ? ([self], []) : ([], [self])
+        case .spanning: break
         }
-        return (front, back)
+        guard let cutter = Plane::Plane(plane), let tolerance = try? Magnitude::Magnitude(validating: planeEpsilon) else {
+            return ([], [])
+        }
+        let corners = vertices.map { Point::Point(coordinates: $0.position.storage) }
+        let parts = cutter.split(
+            Polygon::Polygon(
+                corners[0],
+                corners[1],
+                corners[2],
+                remaining: Array(corners.dropFirst(3))
+            ),
+            within: tolerance
+        )
+        let known = Dictionary(vertices.map { ($0.position, $0) }, uniquingKeysWith: { first, _ in first })
+        var cuts = [Vertex]()
+        for (a, b) in zip(vertices, vertices.dropFirst() + vertices.prefix(1)) {
+            let (above, below) = (a.position.signedDistance(from: plane), b.position.signedDistance(from: plane))
+            if PlaneComparison(signedDistance: above).union(.init(signedDistance: below)) == .spanning {
+                cuts.append(a.lerp(b, above / (above - below)))
+            }
+        }
+        func polygons(_ parts: [Polygon::Polygon<Point::Point<3, Double>>]) -> [Polygon] {
+            parts.compactMap { part in
+                let vertices = part.vertices.compactMap { corner -> Vertex? in
+                    let position = Vector(storage: corner.coordinates)
+                    return known[position]
+                        ?? cuts.min {
+                            ($0.position - position).lengthSquared < ($1.position - position).lengthSquared
+                        }
+                }
+                guard !verticesAreDegenerate(vertices) else { return nil }
+                return Polygon(
+                    unchecked: vertices,
+                    plane: self.plane,
+                    isConvex: isConvex ? true : nil,
+                    sanitizeNormals: false,
+                    material: material,
+                    id: id
+                )
+            }
+        }
+        return (polygons(parts.front), polygons(parts.behind))
     }
 
     /// Clip polygon to the specified plane
@@ -339,5 +385,14 @@ private extension Polygon {
             polygon = p
         }
         inside.append(polygon)
+    }
+}
+
+extension Plane::Plane<Double> {
+    init?(_ plane: Plane) {
+        guard let normal = try? plane.normal.storage.unit, let made = try? Self(normal: normal, offset: plane.w) else {
+            return nil
+        }
+        self = made
     }
 }

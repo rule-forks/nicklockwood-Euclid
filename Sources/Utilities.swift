@@ -30,6 +30,9 @@
 //
 
 import Foundation
+internal import Mesh
+internal import Point
+internal import Polygon
 
 /// Callback used to cancel a long-running operation.
 /// - Returns: `true` if operation should be cancelled, or `false` otherwise.
@@ -390,240 +393,32 @@ func triangulateVertices(
         )
     }
 
-    struct Ear {
-        let ringIndex: Int
-        let previous: Int
-        let current: Int
-        let next: Int
-        let score: Double
+    func triangulateFilled() -> [[Int]] {
+        let normal = plane?.normal ?? faceNormalForPoints(vertices.map(\.position))
+        let flat = FlatteningPlane(normal: normal)
+        let corners = vertices.map { vertex in
+            let place = flat.flattenPoint(vertex.position)
+            return Point::Point(x: place.x, y: place.y)
+        }
+        guard
+            let mesh = try? Mesh::Mesh(
+                filling: Polygon::Polygon(
+                    corners[0],
+                    corners[1],
+                    corners[2],
+                    remaining: Array(corners.dropFirst(3))
+                )
+            )
+        else { return [] }
+        let isReversed = flattenedPointsSignedArea(vertices.map { flat.flattenPoint($0.position) }) < 0
+        let triangles = mesh.faces.map { face in
+            let indices = face.vertices.map { Int(bitPattern: $0) }
+            return isReversed ? indices.reversed() : indices
+        }
+        return triangles.contains { verticesAreDegenerate($0.map { vertices[$0] }) } ? [] : triangles
     }
 
-    /// Returns the signed 2D area of a triangle in flattened polygon space.
-    func signedArea(_ a: Vector, _ b: Vector, _ c: Vector) -> Double {
-        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-    }
-
-    /// Checks whether a flattened point lies inside a flattened triangle.
-    func containsPoint(_ point: Vector, inTriangle triangle: (Vector, Vector, Vector), winding: Double) -> Bool {
-        let (a, b, c) = triangle
-        let tolerance = -epsilon
-        return signedArea(a, b, point) * winding >= tolerance &&
-            signedArea(b, c, point) * winding >= tolerance &&
-            signedArea(c, a, point) * winding >= tolerance
-    }
-
-    /// Scores a flattened triangle by compactness so ear clipping prefers less narrow triangles.
-    func triangleScore(_ a: Vector, _ b: Vector, _ c: Vector) -> Double? {
-        let ab = (b - a).lengthSquared
-        let bc = (c - b).lengthSquared
-        let ca = (a - c).lengthSquared
-        let area = abs(signedArea(a, b, c))
-        let perimeterSquared = ab + bc + ca
-        guard area > 0, perimeterSquared > epsilon else {
-            return nil
-        }
-        return area / perimeterSquared
-    }
-
-    /// Triangulates via 2D projection, preferring compact ears over first-valid ears.
-    func triangulateProjected() -> [[Int]] {
-        let faceNormal = plane?.normal ?? faceNormalForPoints(vertices.map(\.position))
-        let flatteningPlane = FlatteningPlane(normal: faceNormal)
-        let points = vertices.map { flatteningPlane.flattenPoint($0.position) }
-        let winding = flattenedPointsSignedArea(points)
-        guard abs(winding) > epsilon else {
-            return []
-        }
-
-        let windingSign = winding < 0 ? -1.0 : 1.0
-        let knownConvex = isConvex ?? verticesAreConvex(vertices)
-
-        // Projected area can round above zero for a degenerate 3D triangle. Reject
-        // that ear before clipping it so another diagonal can preserve the boundary.
-        func isValidTriangle(_ a: Int, _ b: Int, _ c: Int) -> Bool {
-            signedArea(points[a], points[b], points[c]) * windingSign > 0 &&
-                !verticesAreDegenerate([vertices[a], vertices[b], vertices[c]])
-        }
-
-        func ear(previous: Int, current: Int, next: Int, ringIndex: Int) -> Ear? {
-            let a = points[previous], b = points[current], c = points[next]
-            guard isValidTriangle(previous, current, next), let score = triangleScore(a, b, c) else {
-                return nil
-            }
-            return Ear(ringIndex: ringIndex, previous: previous, current: current, next: next, score: score)
-        }
-
-        // The fast greedy pass can get trapped by nearly collinear vertices. Retry from the
-        // original ring and explore alternate ears before falling back to the slower 3D clipper.
-        let maxBacktrackingVertexCount = 8
-        func triangulateWithBacktracking(_ ring: [Int]) -> [[Int]]? {
-            guard !isCancelled(), ring.count <= maxBacktrackingVertexCount else {
-                return nil
-            }
-            guard ring.count > 3 else {
-                guard ring.count == 3, isValidTriangle(ring[0], ring[1], ring[2]) else {
-                    return nil
-                }
-                return [ring]
-            }
-            let reflexVertices: [Int] = knownConvex ? [] : ring.indices.compactMap { ringIndex in
-                let count = ring.count
-                let previous = points[ring[(ringIndex + count - 1) % count]]
-                let current = points[ring[ringIndex]]
-                let next = points[ring[(ringIndex + 1) % count]]
-                return signedArea(previous, current, next) * windingSign <= 0 ? ring[ringIndex] : nil
-            }
-            var ears = ring.indices.compactMap { ringIndex -> Ear? in
-                let count = ring.count
-                let previous = ring[(ringIndex + count - 1) % count]
-                let current = ring[ringIndex]
-                let next = ring[(ringIndex + 1) % count]
-                guard let candidate = ear(
-                    previous: previous,
-                    current: current,
-                    next: next,
-                    ringIndex: ringIndex
-                ) else {
-                    return nil
-                }
-                guard !knownConvex else { return candidate }
-                let triangle = (points[previous], points[current], points[next])
-                let triangleBounds = Bounds([triangle.0, triangle.1, triangle.2])
-                for pointIndex in reflexVertices where pointIndex != previous &&
-                    pointIndex != current && pointIndex != next
-                {
-                    let point = points[pointIndex]
-                    guard point.x >= triangleBounds.min.x - epsilon,
-                          point.x <= triangleBounds.max.x + epsilon,
-                          point.y >= triangleBounds.min.y - epsilon,
-                          point.y <= triangleBounds.max.y + epsilon
-                    else {
-                        continue
-                    }
-                    if signedArea(triangle.0, triangle.1, point) * windingSign > 0,
-                       signedArea(triangle.1, triangle.2, point) * windingSign > 0,
-                       signedArea(triangle.2, triangle.0, point) * windingSign > 0
-                    {
-                        return nil
-                    }
-                }
-                return candidate
-            }
-            ears.sort {
-                if !$0.score.isApproximatelyEqual(to: $1.score) {
-                    return $0.score > $1.score
-                }
-                return $0.ringIndex < $1.ringIndex
-            }
-            for candidate in ears {
-                var remainder = ring
-                remainder.remove(at: candidate.ringIndex)
-                if let result = triangulateWithBacktracking(remainder) {
-                    return [[candidate.previous, candidate.current, candidate.next]] + result
-                }
-            }
-            return nil
-        }
-
-        var ring = Array(vertices.indices)
-        var result = [[Int]]()
-        result.reserveCapacity(vertices.count - 2)
-        let prefersBestEar = vertices.count < 256
-        var searchStartIndex = 0
-
-        func ear(at ringIndex: Int) -> Ear? {
-            let count = ring.count
-            let previousRingIndex = (ringIndex + count - 1) % count
-            let nextRingIndex = (ringIndex + 1) % count
-            let previous = ring[previousRingIndex]
-            let current = ring[ringIndex]
-            let next = ring[nextRingIndex]
-            guard let ear = ear(previous: previous, current: current, next: next, ringIndex: ringIndex) else {
-                return nil
-            }
-            return ear
-        }
-
-        while ring.count > 3 {
-            guard !isCancelled() else { return [] }
-            let reflexVertices: [Int] = knownConvex ? [] : ring.indices.compactMap { ringIndex in
-                let count = ring.count
-                let previous = points[ring[(ringIndex + count - 1) % count]]
-                let current = points[ring[ringIndex]]
-                let next = points[ring[(ringIndex + 1) % count]]
-                return signedArea(previous, current, next) * windingSign <= epsilon ?
-                    ring[ringIndex] : nil
-            }
-            var bestEar: Ear?
-            for offset in ring.indices {
-                if offset.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                    return []
-                }
-                let ringIndex = prefersBestEar ? offset : (searchStartIndex + offset) % ring.count
-                guard let candidate = ear(at: ringIndex) else {
-                    continue
-                }
-                if !knownConvex {
-                    let triangle = (
-                        points[candidate.previous],
-                        points[candidate.current],
-                        points[candidate.next]
-                    )
-                    let triangleBounds = Bounds([triangle.0, triangle.1, triangle.2])
-                    var containsReflexVertex = false
-                    for pointIndex in reflexVertices where pointIndex != candidate.previous &&
-                        pointIndex != candidate.current &&
-                        pointIndex != candidate.next
-                    {
-                        let point = points[pointIndex]
-                        guard point.x >= triangleBounds.min.x - epsilon,
-                              point.x <= triangleBounds.max.x + epsilon,
-                              point.y >= triangleBounds.min.y - epsilon,
-                              point.y <= triangleBounds.max.y + epsilon
-                        else {
-                            continue
-                        }
-                        if containsPoint(point, inTriangle: triangle, winding: windingSign) {
-                            containsReflexVertex = true
-                            break
-                        }
-                    }
-                    guard !containsReflexVertex else {
-                        continue
-                    }
-                }
-                guard prefersBestEar else {
-                    bestEar = candidate
-                    break
-                }
-                guard let best = bestEar else {
-                    bestEar = candidate
-                    continue
-                }
-                if !candidate.score.isApproximatelyEqual(to: best.score) {
-                    if candidate.score > best.score {
-                        bestEar = candidate
-                    }
-                } else if candidate.ringIndex < best.ringIndex {
-                    bestEar = candidate
-                }
-            }
-            guard let bestEar else {
-                return triangulateWithBacktracking(Array(vertices.indices)) ?? []
-            }
-            result.append([bestEar.previous, bestEar.current, bestEar.next])
-            ring.remove(at: bestEar.ringIndex)
-            searchStartIndex = ring.isEmpty ? 0 : bestEar.ringIndex % ring.count
-        }
-
-        guard ring.count == 3, isValidTriangle(ring[0], ring[1], ring[2]) else {
-            return triangulateWithBacktracking(Array(vertices.indices)) ?? []
-        }
-        result.append(ring)
-        return result
-    }
-
-    let triangles = triangulateProjected().map { indices in
+    let triangles = triangulateFilled().map { indices in
         Polygon(
             unchecked: indices.map { vertices[$0] },
             plane: plane,
