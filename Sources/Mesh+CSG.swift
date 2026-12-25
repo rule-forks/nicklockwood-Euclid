@@ -29,7 +29,9 @@
 //  SOFTWARE.
 //
 
-// Inspired by: https://github.com/evanw/csg.js
+internal import Hull
+internal import Mesh
+internal import Point
 
 public extension Mesh {
     /// Callback used to cancel a long-running operation.
@@ -69,36 +71,17 @@ public extension Mesh {
                 }
             )
         }
-        let (absp, bbsp) = bsps(with: mesh, isCancelled)
-        nonisolated(unsafe) var lhs: [Polygon] = [], rhs: [Polygon] = []
-        inParallel({
-            var aout: [Polygon] = []
-            let ap = bbsp.clip(
-                boundsTest(intersection, absp.boundary, &aout, isCancelled),
-                .greaterThan,
-                isCancelled
-            )
-            lhs = aout + ap
-        }, {
-            var bout: [Polygon] = []
-            let bp = absp.clip(
-                boundsTest(intersection, bbsp.boundary, &bout, isCancelled),
-                .greaterThanEqual,
-                isCancelled
-            )
-            rhs = bout + bp
-        })
-        let result = Mesh(
-            unchecked: lhs + rhs,
+        let polygons = combined(with: mesh, by: .union, isCancelled: isCancelled)
+        guard !isCancelled() else { return .empty }
+        return Mesh(
+            unchecked: polygons,
             bounds: bounds.union(mesh.bounds),
-            bsp: nil, // TODO: Is there a cheap way to calculate this?
+            bsp: nil,
             isConvex: false,
             isWatertight: nil,
             isPlanar: nil,
-            submeshes: nil // TODO: can this be preserved?
+            submeshes: nil
         )
-        guard absp.isComposite || bbsp.isComposite else { return result }
-        return result.closingCuts(in: [self, mesh], isCancelled)
     }
 
     /// Efficiently forms a union from multiple meshes.
@@ -140,67 +123,20 @@ public extension Mesh {
         }
 
         let unions = groups.map { meshes -> Mesh in
-            switch meshes.count {
-            case 1:
-                return meshes[0]
-            case 2:
-                return meshes[0].union(meshes[1], isCancelled: isCancelled)
-            default:
-                break
-            }
-
-            // Clip every original operand against every other original operand.
-            // Using a partially unioned, potentially non-watertight intermediate
-            // mesh as a BSP here can leave internal fragments behind.
-            let bsps = meshes.map { BSP($0, isCancelled) }
-            guard !isCancelled() else {
-                return .empty
-            }
-            var polygons = [Polygon]()
-            for i in meshes.indices {
-                var outside = bsps[i].boundary
-                for j in meshes.indices where i != j {
-                    if isCancelled() {
-                        return .empty
-                    }
-                    let intersection = meshes[i].bounds.intersection(meshes[j].bounds)
-                    guard !intersection.isEmpty else {
-                        continue
-                    }
-                    var nonintersecting = [Polygon]()
-                    let intersecting = boundsTest(
-                        intersection,
-                        outside,
-                        &nonintersecting,
-                        isCancelled
-                    )
-                    outside = nonintersecting + bsps[j].clip(
-                        intersecting,
-                        i < j ? .greaterThan : .greaterThanEqual,
-                        isCancelled
-                    )
-                    if outside.isEmpty {
-                        break
-                    }
+            if meshes.count > 2, !meshes.contains(where: { $0.isPlanar || !$0.isWatertight }) {
+                let all = SolidSurface(meshes.flatMap(\.polygons), isCancelled: isCancelled)
+                let none = SolidSurface([], isCancelled: isCancelled)
+                if let polygons = all.combined(with: none, by: .union, within: 0, isCancelled: isCancelled) {
+                    return Mesh(polygons)
                 }
-                polygons += outside
             }
-            guard !isCancelled() else {
-                return .empty
+            var meshes = meshes
+            while meshes.count > 1, !isCancelled() {
+                meshes = stride(from: 0, to: meshes.count, by: 2).map { i in
+                    i + 1 < meshes.count ? meshes[i].union(meshes[i + 1], isCancelled: isCancelled) : meshes[i]
+                }
             }
-            let result = Mesh(
-                unchecked: polygons,
-                bounds: meshes.dropFirst().reduce(into: meshes[0].bounds) {
-                    $0.formUnion($1.bounds)
-                },
-                bsp: nil,
-                isConvex: false,
-                isWatertight: nil,
-                isPlanar: nil,
-                submeshes: nil
-            )
-            guard bsps.contains(where: \.isComposite) else { return result }
-            return result.closingCuts(in: meshes, isCancelled)
+            return meshes[0]
         }
         return isCancelled() ? .empty : .merge(unions)
     }
@@ -264,31 +200,17 @@ public extension Mesh {
         guard !intersection.isEmpty else {
             return merge(mesh)
         }
-        let (absp, bbsp) = bsps(with: mesh, isCancelled)
-        nonisolated(unsafe) var lhs: [Polygon] = [], rhs: [Polygon] = []
-        inParallel({
-            var aout: [Polygon] = []
-            let ap = boundsTest(intersection, absp.boundary, &aout, isCancelled)
-            let (ap1, ap2) = bbsp.split(ap, .greaterThan, .lessThan, isCancelled)
-            lhs = aout + ap1 + ap2.inverted()
-        }, {
-            var bout: [Polygon] = []
-            let bp = boundsTest(intersection, bbsp.boundary, &bout, isCancelled)
-            let (bp2, bp1) = absp.split(bp, .greaterThan, .lessThan, isCancelled)
-            rhs = bout + bp2 + bp1.inverted()
-        })
-
-        let result = Mesh(
-            unchecked: lhs + rhs,
+        let polygons = combined(with: mesh, by: .symmetricDifference, isCancelled: isCancelled)
+        guard !isCancelled() else { return .empty }
+        return Mesh(
+            unchecked: polygons,
             bounds: nil, // TODO: is there a way to efficiently preserve this?
-            bsp: nil, // TODO: Is there a cheap way to calculate this?
+            bsp: nil,
             isConvex: false,
             isWatertight: nil,
             isPlanar: nil,
             submeshes: nil // TODO: can this be preserved?
         )
-        guard absp.isComposite || bbsp.isComposite else { return result }
-        return result.closingCuts(in: [self, mesh], isCancelled)
     }
 
     /// Efficiently XORs multiple meshes.
@@ -372,8 +294,7 @@ public extension Mesh {
         }
         var aout: [Polygon] = []
         let ap = boundsTest(bounds.intersection(mesh.bounds), polygons, &aout, isCancelled)
-        let bsp = BSP(mesh, isCancelled)
-        let (outside, inside) = bsp.split(ap, .greaterThan, .lessThanEqual, isCancelled)
+        let (inside, outside) = ap.divided(by: mesh, isCancelled: isCancelled)
         let material = mesh.polygons.first?.material
         return Mesh(
             unchecked: aout + outside + inside.mapMaterials { _ in material },
@@ -754,14 +675,13 @@ public extension Mesh {
         case .back:
             return (nil, self)
         case .spanning, .coplanar:
-            var id = 0
-            var coplanar = [Polygon](), front = [Polygon](), back = [Polygon]()
-            for polygon in polygons {
-                polygon.split(along: plane, &coplanar, &front, &back, &id, isCancelled)
-            }
-            for polygon in coplanar {
-                plane.normal.dot(polygon.plane.normal) > 0 ?
-                    front.append(polygon) : back.append(polygon)
+            var front = [Polygon]()
+            var back = [Polygon]()
+            for (index, polygon) in polygons.enumerated() {
+                if index.isMultiple(of: cancellationCheckInterval), isCancelled() { break }
+                let parts = polygon.split(along: plane)
+                front += parts.front
+                back += parts.back
             }
             if front.isEmpty {
                 return (nil, self)
@@ -818,68 +738,40 @@ public extension Mesh {
                     return .merge(solids.map { $0.clipped(to: plane, fill: fill, isCancelled: isCancelled) })
                 }
             }
-            // TODO: can we use BSP to improve perf here at all?
-            var id = 0
-            var coplanar = [Polygon](), front = [Polygon](), back = [Polygon]()
-            for (index, polygon) in polygons.enumerated() {
-                if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                    return .empty
+            if let fill, isPlanar, compare(with: plane) == .coplanar {
+                let front = polygons.filter { plane.normal.dot($0.plane.normal) > 0 }
+                let cap = front.isEmpty ? polygons.inverted() : front
+                return Mesh(front + cap.inverted().mapMaterials { _ in fill })
+            }
+            let cut = fill == nil ? nil : caps(on: plane, isCancelled: isCancelled)
+            var front = cut?.polygons ?? []
+            if cut == nil {
+                for (index, polygon) in polygons.enumerated() {
+                    if index.isMultiple(of: cancellationCheckInterval), isCancelled() { return .empty }
+                    front += polygon.split(along: plane).front
                 }
-                polygon.split(along: plane, &coplanar, &front, &back, &id, isCancelled)
             }
-            for polygon in coplanar where plane.normal.dot(polygon.plane.normal) > 0 {
-                front.append(polygon)
+            guard !isCancelled() else { return .empty }
+            if let caps = cut?.caps, !caps.isEmpty {
+                let radius = Bounds(front).corners.reduce(0) {
+                    max($0, plane.nearestPoint(to: $1).lengthSquared)
+                }.squareRoot()
+                let rotation = rotationBetweenNormalizedVectors(-plane.normal, .unitZ)
+                let cap = plane.inverted()
+                front += caps.flatMap { vertices -> [Polygon] in
+                    let vertices = vertices.map { vertex -> Vertex in
+                        let place = (vertex.position - plane.normal * plane.w).rotated(by: rotation) / (radius * 2)
+                        return vertex.withTexcoord([place.x + 0.5, 0.5 - place.y])
+                    }
+                    return [Polygon](solid: vertices, plane: cap, material: fill, isCancelled: isCancelled)
+                }
             }
-            let wasCancelled = isCancelled()
-            let mesh = Mesh(
-                unchecked: front,
-                bounds: nil,
-                bsp: nil, // TODO: can we compute this cheaply?
-                isConvex: wasCancelled ? false : isKnownConvex,
-                isWatertight: nil,
-                isPlanar: planarIfSet == true ? true : nil,
-                submeshes: !wasCancelled && isKnownConvex ? submeshesIfEmpty : nil
-            )
-            guard let material = fill, !mesh.isEmpty, !wasCancelled else {
-                return mesh
-            }
-            // Project each corner of mesh bounds onto plane to find radius
-            var radius = 0.0
-            for corner in mesh.bounds.corners {
-                let p = plane.nearestPoint(to: corner)
-                radius = max(radius, p.lengthSquared)
-            }
-            radius = radius.squareRoot()
-            // Create back face
-            let rect = Polygon(
-                unchecked: [
-                    Vertex(unchecked: [-radius, radius], .unitZ, .zero, nil),
-                    Vertex(unchecked: [-radius, -radius], .unitZ, [0, 1], nil),
-                    Vertex(unchecked: [radius, -radius], .unitZ, [1, 1], nil),
-                    Vertex(unchecked: [radius, radius], .unitZ, [1, 0], nil),
-                ],
-                normal: .unitZ,
-                isConvex: true,
-                sanitizeNormals: false,
-                material: material
-            )
-            .rotated(by: rotationBetweenNormalizedVectors(.unitZ, -plane.normal))
-            .translated(by: plane.normal * plane.w)
-            let cap = BSP(self, isCancelled).clip([rect], .lessThanEqual, isCancelled)
-            // A cap edge can span several cut edges, or vice versa.
-            var polygons = mesh.polygons + cap
-            let holes = polygons.holeEdges(isCancelled: isCancelled)
-            if !holes.isEmpty {
-                polygons = polygons.insertingEdgeVertices(with: holes, isCancelled: isCancelled)
-                    .mergingVertices(withPrecision: epsilon, isCancelled: isCancelled)
-            }
-            guard !isCancelled() else { return mesh }
             return Mesh(
-                unchecked: polygons,
+                unchecked: front,
                 bounds: nil,
                 bsp: nil,
                 isConvex: isKnownConvex,
-                isWatertight: holes.isEmpty ? true : nil,
+                isWatertight: nil,
                 isPlanar: planarIfSet == true ? true : nil,
                 submeshes: isKnownConvex ? submeshesIfEmpty : nil
             )
@@ -904,16 +796,10 @@ public extension Mesh {
     ///   returns its segments and isolated points. A miss or cancellation returns an empty path.
     func intersection(with plane: Plane, isCancelled: CancellationHandler = { false }) -> Path {
         guard !isEmpty, !isCancelled(), bounds.distance(from: plane) <= planeEpsilon else { return .empty }
-        // Clip a plane-aligned polygon large enough to cover the mesh.
-        let radius = bounds.size.length
-        guard let square = Polygon([
-            Vector(-radius, -radius), Vector(radius, -radius),
-            Vector(radius, radius), Vector(-radius, radius),
-        ]) else { return .empty }
-        let rectangle = square
-            .rotated(by: rotationBetweenNormalizedVectors(.unitZ, plane.normal))
-            .translated(by: bounds.center.projected(onto: plane))
-        let section = BSP(self, isCancelled).clip([rectangle], .lessThanEqual, isCancelled)
+        let caps = caps(on: plane, isCancelled: isCancelled)?.caps ?? []
+        let filled = Path(unchecked: .subpaths(caps.solidOutlines), plane: plane, windingRule: .nonZero)
+            .filledPolygons(material: nil, isCancelled: isCancelled)
+        let section = (filled + polygons.filter { $0.compare(with: plane) == .coplanar })
             .projected(onto: plane, isCancelled: isCancelled)
         guard !isCancelled() else { return .empty }
         let preserveAttributes = hasVertexColors || hasVertexNormals
@@ -979,11 +865,9 @@ public extension Mesh {
             return self
         }
         var aout: [Polygon] = []
-        let ap = BSP(mesh, isCancelled).clip(
-            boundsTest(intersection, polygons, &aout, isCancelled),
-            .greaterThan,
-            isCancelled
-        )
+        let ap = boundsTest(intersection, polygons, &aout, isCancelled)
+            .divided(by: mesh, isCancelled: isCancelled).outside
+        guard !isCancelled() else { return .empty }
         return Mesh(
             unchecked: aout + ap,
             bounds: nil,
@@ -1013,8 +897,8 @@ public extension Mesh {
             (a, b) = (b, a)
         }
         let bsp = BSP(a, isCancelled)
-        let polygons = boundsTest(intersection, b.polygons, isCancelled)
-        let boundary = bsp.clip(polygons, .lessThan, isCancelled).holeEdges(isCancelled: isCancelled)
+        let inside = boundsTest(intersection, b.polygons, isCancelled).divided(by: a, isCancelled: isCancelled).inside
+        let boundary = inside.filter(bsp.isEntered).holeEdges(isCancelled: isCancelled)
         return boundary.reconcilingIntersectionEdges(isCancelled: isCancelled)
     }
 
@@ -1166,7 +1050,7 @@ private extension Mesh {
                 guard !result.isEmpty else { continue }
                 // An operand fully inside two shells can produce the same intersection twice.
                 if pairwise, !seen.insert(result).inserted { continue }
-                results.append(result.closingCuts(in: [a, b], isCancelled))
+                results.append(result)
             }
         }
         return isCancelled() ? .empty : .merge(results)
@@ -1175,28 +1059,12 @@ private extension Mesh {
     func subtractingSolid(_ mesh: Mesh, isCancelled: CancellationHandler) -> Mesh {
         let intersection = bounds.intersection(mesh.bounds)
         guard !intersection.isEmpty else { return self }
-        let (absp, bbsp) = bsps(with: mesh, isCancelled)
-        nonisolated(unsafe) var lhs: [Polygon] = [], rhs: [Polygon] = []
-        inParallel({
-            var aout: [Polygon] = []
-            let ap = bbsp.clip(
-                boundsTest(intersection, polygons, &aout, isCancelled),
-                .greaterThan,
-                isCancelled
-            )
-            lhs = aout + ap
-        }, {
-            let bp = absp.clip(
-                boundsTest(intersection, bbsp.boundary, isCancelled),
-                .lessThan,
-                isCancelled
-            )
-            rhs = bp.inverted()
-        })
+        let polygons = combined(with: mesh, by: .difference, isCancelled: isCancelled)
+        guard !isCancelled() else { return .empty }
         return Mesh(
-            unchecked: lhs + rhs,
+            unchecked: polygons,
             bounds: nil, // TODO: is there a way to preserve this efficiently?
-            bsp: nil, // TODO: Is there a cheap way to calculate this?
+            bsp: nil,
             isConvex: false,
             isWatertight: nil,
             isPlanar: planarIfSet == true ? true : nil,
@@ -1207,54 +1075,19 @@ private extension Mesh {
     func intersectingSolid(_ mesh: Mesh, isCancelled: CancellationHandler) -> Mesh {
         let intersection = bounds.intersection(mesh.bounds)
         guard !intersection.isEmpty else { return .empty }
-        nonisolated(unsafe) var lhs: [Polygon] = [], rhs: [Polygon] = []
-        inParallel({
-            lhs = BSP(mesh, isCancelled).clip(
-                boundsTest(intersection, self.polygons, isCancelled),
-                .lessThan,
-                isCancelled
-            )
-        }, {
-            rhs = BSP(self, isCancelled).clip(
-                boundsTest(intersection, mesh.polygons, isCancelled),
-                .lessThanEqual,
-                isCancelled
-            )
-        })
-        let isConvex = isKnownConvex && mesh.isKnownConvex
-        // Separate clipping passes can leave shared corners at slightly different positions
-        let polygons = isConvex ? (lhs + rhs).mergingVertices(
-            withPrecision: epsilon,
-            isCancelled: isCancelled
-        ) : lhs + rhs
-        return isCancelled() ? .empty : Mesh(
+        let polygons = combined(with: mesh, by: .intersection, isCancelled: isCancelled)
+        guard !isCancelled() else { return .empty }
+        return Mesh(
             unchecked: polygons,
             bounds: nil, // TODO: is there a way to efficiently preserve this?
             bsp: nil, // TODO: Is there a cheap way to calculate this?
-            isConvex: isConvex,
+            isConvex: isKnownConvex && mesh.isKnownConvex,
             isWatertight: nil,
             isPlanar: planarIfSet.flatMap { lhs in
                 mesh.planarIfSet.map { rhs in lhs || rhs }
             },
             submeshes: nil // TODO: can this be preserved?
         )
-    }
-
-    /// Reconcile the two sides of each cut before combining the solids. Repairing
-    /// the merged mesh could weld independent caps together or fill an open input.
-    func closingCuts(in operands: [Mesh], _ isCancelled: CancellationHandler) -> Mesh {
-        guard !isCancelled(), !isWatertight, operands.allSatisfy(\.isWatertight) else { return self }
-        return makeWatertight(isCancelled: isCancelled)
-    }
-
-    func bsps(with mesh: Mesh, _ isCancelled: CancellationHandler) -> (BSP, BSP) {
-        nonisolated(unsafe) var absp, bbsp: BSP!
-        inParallel({
-            absp = BSP(self, isCancelled)
-        }, {
-            bbsp = BSP(mesh, isCancelled)
-        })
-        return (absp, bbsp)
     }
 
     /// Merge all the meshes into a single mesh using fn
@@ -1311,104 +1144,30 @@ private extension Mesh {
         _ isCancelled: CancellationHandler
     ) -> Mesh {
         if verticesByPosition.isEmpty { return .empty }
-        let result = quickHull(
-            of: verticesByPosition,
-            material: material,
-            isCancelled
-        )
-        if result.wasCancelled { return .empty }
-        let mesh = result.mesh
-        let isValidHull = !mesh.isEmpty &&
-            Mesh(mesh.polygons).isConvex(isCancelled: isCancelled)
-        if isValidHull || isCancelled() {
-            return mesh
-        }
-        var points = verticesByPosition.keys.sorted()
+        guard !isCancelled() else { return .empty }
+        let points = verticesByPosition.keys.sorted().map { Point::Point(coordinates: $0.storage) }
+        guard let hull = try? Hull::Hull<Point::Point<3, Double>>.Solid(points) else { return .empty }
         var polygons = [Polygon]()
-
-        // Find min/max points
-        var minXPoint = 0, maxXPoint = 0
-        var minYPoint = 0, maxYPoint = 0
-        var minZPoint = 0, maxZPoint = 0
-        for (i, point) in points.enumerated() {
-            if point.x < points[minXPoint].x {
-                minXPoint = i
-            } else if point.x > points[maxXPoint].x {
-                maxXPoint = i
-            }
-            if point.y < points[minYPoint].y {
-                minYPoint = i
-            } else if point.y > points[maxYPoint].y {
-                maxYPoint = i
-            }
-            if point.z < points[minZPoint].z {
-                minZPoint = i
-            } else if point.z > points[maxZPoint].z {
-                maxZPoint = i
-            }
-        }
-
-        // Find most distant pair to form base line
-        let a, b: Vector
-        let xDistance = points[maxXPoint].x - points[minXPoint].x
-        let yDistance = points[maxYPoint].y - points[minYPoint].y
-        let zDistance = points[maxZPoint].z - points[minZPoint].z
-        if xDistance > yDistance, xDistance > zDistance {
-            a = points.remove(at: max(minXPoint, maxXPoint))
-            b = points.remove(at: min(minXPoint, maxXPoint))
-        } else if yDistance > zDistance {
-            a = points.remove(at: max(minYPoint, maxYPoint))
-            b = points.remove(at: min(minYPoint, maxYPoint))
-        } else if zDistance > 0 {
-            a = points.remove(at: max(minZPoint, maxZPoint))
-            b = points.remove(at: min(minZPoint, maxZPoint))
-        } else {
-            return .empty
-        }
-        guard let baseline = LineSegment(start: a, end: b) else {
-            return .empty
-        }
-
-        // Find next most distant point to form starting triangle
-        var maxDistance = 0.0
-        var cIndex: Int?
-        for (i, point) in points.enumerated() {
-            let distance = baseline.distance(from: point)
-            if distance > maxDistance {
-                maxDistance = distance
-                cIndex = i
-            }
-        }
-        guard let c = cIndex.map({ points.remove(at: $0) }), let triangle = Polygon(
-            points: [a, b, c],
-            verticesByPosition: verticesByPosition,
-            faceNormal: nil,
-            material: material
-        ), let inverse = Polygon(
-            // Note: not the same as triangle.inverse()
-            points: [c, b, a],
-            verticesByPosition: verticesByPosition,
-            faceNormal: -triangle.plane.normal,
-            material: material
-        ) else {
-            return .empty
-        }
-        polygons += [triangle, inverse]
-        let center = Bounds(points + [a, b, c]).center
-        points.sort {
-            hullInsertionPrecedes($0, $1, center: center)
-        }
-
-        // Add remaining points
-        for (i, point) in points.enumerated() {
-            if i.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                return .empty
-            }
-            _ = polygons.addPoint(
-                point,
-                material: material,
-                verticesByPosition: verticesByPosition
+        func append(_ corners: [Point::Point<3, Double>], faceNormal: Vector? = nil) {
+            let face = Polygon(
+                points: corners.map(Vector.init),
+                verticesByPosition: verticesByPosition,
+                faceNormal: faceNormal,
+                material: material
             )
+            if let face { polygons.append(face) }
+        }
+        switch hull.shape {
+        case .flat(let outline):
+            append(outline.corners)
+            if let normal = polygons.first?.plane.normal {
+                append(outline.corners.reversed(), faceNormal: -normal)
+            }
+        case .mesh(let surface):
+            for (index, face) in surface.faces.enumerated() {
+                if index.isMultiple(of: cancellationCheckInterval), isCancelled() { return .empty }
+                append(face.vertices.map { surface.vertices[Int(bitPattern: $0)] })
+            }
         }
         return Mesh(
             unchecked: polygons.correctingHullNormals(),
@@ -1416,269 +1175,9 @@ private extension Mesh {
             bsp: nil,
             isConvex: true,
             isWatertight: nil,
-            isPlanar: nil, // TODO: can we compute this cheaply?
+            isPlanar: nil,
             submeshes: []
         )
-    }
-
-    /// Computes a convex hull using per-face outside sets, avoiding a scan of every
-    /// existing hull face for every candidate point.
-    static func quickHull(
-        of verticesByPosition: [Vector: [HullVertexMatch]],
-        material: Material?,
-        _ isCancelled: CancellationHandler
-    ) -> (mesh: Mesh, wasCancelled: Bool) {
-        var points = verticesByPosition.keys.sorted()
-        guard points.count > 3 else {
-            return (.empty, false)
-        }
-
-        // Find an initial line spanning the greatest axis-aligned extent.
-        let a, b: Vector
-        let bounds = Bounds(points)
-        if bounds.size.x > bounds.size.y, bounds.size.x > bounds.size.z {
-            a = points.min { $0.x < $1.x }!
-            b = points.max { $0.x < $1.x }!
-        } else if bounds.size.y > bounds.size.z {
-            a = points.min { $0.y < $1.y }!
-            b = points.max { $0.y < $1.y }!
-        } else {
-            a = points.min { $0.z < $1.z }!
-            b = points.max { $0.z < $1.z }!
-        }
-        guard let baseline = LineSegment(start: a, end: b), let c = points.max(by: {
-            baseline.distance(from: $0) < baseline.distance(from: $1)
-        }), baseline.distance(from: c) > epsilon, let basePlane = Plane(points: [a, b, c]) else {
-            return (.empty, false)
-        }
-        guard let d = points.max(by: {
-            basePlane.distance(from: $0) < basePlane.distance(from: $1)
-        }), basePlane.distance(from: d) > epsilon else {
-            return (.empty, false) // Planar input; use the existing hull implementation
-        }
-
-        let initialPoints: Set<Vector> = [a, b, c, d]
-        points.removeAll { initialPoints.contains($0) }
-        let interior = [a, b, c, d].centroid
-
-        func face(_ points: [Vector]) -> Polygon? {
-            guard let polygon = Polygon(
-                points: points,
-                verticesByPosition: verticesByPosition,
-                faceNormal: nil,
-                material: material
-            ) else {
-                return nil
-            }
-            guard interior.compare(with: polygon.plane) == .front else {
-                return polygon
-            }
-            return Polygon(
-                points: points.reversed(),
-                verticesByPosition: verticesByPosition,
-                faceNormal: nil,
-                material: material
-            )
-        }
-
-        guard let abc = face([a, b, c]),
-              let adb = face([a, d, b]),
-              let bdc = face([b, d, c]),
-              let cda = face([c, d, a])
-        else {
-            return (.empty, false)
-        }
-        var faces = [
-            QuickHullFace(polygon: abc),
-            QuickHullFace(polygon: adb),
-            QuickHullFace(polygon: bdc),
-            QuickHullFace(polygon: cda),
-        ]
-
-        func assign(_ point: Vector, to indices: Range<Int>) {
-            var best: (index: Int, distance: Double)?
-            for index in indices {
-                let distance = point.signedDistance(from: faces[index].polygon.plane)
-                if distance > planeEpsilon, distance > best?.distance ?? -.infinity {
-                    best = (index, distance)
-                }
-            }
-            if let best {
-                faces[best.index].outside.append(point)
-            }
-        }
-        for (index, point) in points.enumerated() {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                return (.empty, true)
-            }
-            assign(point, to: faces.indices)
-        }
-
-        while let sourceIndex = faces.firstIndex(where: { !$0.outside.isEmpty }) {
-            if isCancelled() {
-                return (.empty, true)
-            }
-            let sourcePlane = faces[sourceIndex].polygon.plane
-            let point = faces[sourceIndex].outside.max {
-                let lhs = $0.signedDistance(from: sourcePlane)
-                let rhs = $1.signedDistance(from: sourcePlane)
-                return lhs == rhs ? $0 < $1 : lhs < rhs
-            }!
-            let horizonCandidates = faces.indices.filter {
-                point.signedDistance(from: faces[$0].polygon.plane) > -planeEpsilon
-            }
-            // Include numerically coplanar faces so rounding cannot split the visible
-            // region, then keep the component containing the source face as the horizon.
-            var visibleFacesByEdge = [LineSegment: [Int]]()
-            for index in horizonCandidates {
-                for edge in faces[index].polygon.undirectedEdges {
-                    visibleFacesByEdge[edge, default: []].append(index)
-                }
-            }
-            var visibleSet: Set<Int> = [sourceIndex]
-            var pending = [sourceIndex]
-            while let index = pending.popLast() {
-                for edge in faces[index].polygon.undirectedEdges {
-                    for neighbor in visibleFacesByEdge[edge] ?? []
-                        where visibleSet.insert(neighbor).inserted
-                    {
-                        pending.append(neighbor)
-                    }
-                }
-            }
-            let visible = visibleSet.sorted()
-            let horizon = visible.map { faces[$0].polygon }.boundingEdges
-            var candidates = visible.flatMap { faces[$0].outside }
-            candidates.removeAll { $0 == point }
-            for index in visible.reversed() {
-                faces.remove(at: index)
-            }
-            let firstNewFace = faces.count
-            for edge in horizon {
-                guard let polygon = Polygon(
-                    points: [point, edge.start, edge.end],
-                    verticesByPosition: verticesByPosition,
-                    faceNormal: nil,
-                    material: material
-                ) else {
-                    return (.empty, false)
-                }
-                faces.append(QuickHullFace(polygon: polygon))
-            }
-            guard firstNewFace < faces.count else {
-                return (.empty, false)
-            }
-            for candidate in candidates {
-                assign(candidate, to: firstNewFace ..< faces.count)
-            }
-        }
-
-        return (Mesh(
-            unchecked: faces.map(\.polygon).correctingHullNormals(),
-            bounds: bounds,
-            bsp: nil,
-            isConvex: true,
-            isWatertight: true,
-            isPlanar: false,
-            submeshes: []
-        ), false)
-    }
-
-    /// Orders hull points from the outside in, with a deterministic tie-breaker for regular rings.
-    static func hullInsertionPrecedes(_ lhs: Vector, _ rhs: Vector, center: Vector) -> Bool {
-        let lDistance = lhs.distance(from: center)
-        let rDistance = rhs.distance(from: center)
-        if abs(lDistance - rDistance) > planeEpsilon {
-            return lDistance > rDistance
-        }
-        return hullInsertionHash(lhs) < hullInsertionHash(rhs)
-    }
-
-    /// Produces a stable coordinate hash used to scatter otherwise adjacent hull points.
-    static func hullInsertionHash(_ point: Vector) -> UInt64 {
-        var hash: UInt64 = 0
-        hash = deterministicHash(hash ^ point.x.bitPattern)
-        hash = deterministicHash(hash ^ point.y.bitPattern)
-        hash = deterministicHash(hash ^ point.z.bitPattern)
-        return hash
-    }
-}
-
-private extension [Polygon] {
-    /// Adds a point to a convex hull, returning false if the current hull cannot
-    /// be expanded safely to include it.
-    mutating func addPoint(
-        _ point: Vector,
-        material: Polygon.Material?,
-        verticesByPosition: [Vector: [HullVertexMatch]]
-    ) -> Bool {
-        var facing = [Polygon](), coplanar = [(plane: Plane, polygons: [Polygon])]()
-        loop: for (i, polygon) in enumerated().reversed() {
-            switch point.compare(with: polygon.plane) {
-            case .front:
-                facing.append(polygon)
-                remove(at: i)
-            case .coplanar where facing.isEmpty:
-                // TODO: improve intersects implementation so both checks aren't needed
-                if polygon.vertices.contains(where: { $0.position == point }) || polygon.intersects(point) {
-                    // if point is inside an existing polygon we can skip it
-                    return true
-                }
-                // TODO: improve this part
-                if let index = coplanar.firstIndex(where: { $0.plane.isApproximatelyEqual(to: polygon.plane) }) {
-                    coplanar[index].polygons.append(polygon)
-                } else {
-                    coplanar.append((polygon.plane, [polygon]))
-                }
-            case .back, .spanning, .coplanar:
-                continue
-            }
-        }
-        // Create triangles from point to edges
-        func addTriangles(with edges: [LineSegment], faceNormal: Vector?) -> Bool {
-            for edge in edges {
-                guard let triangle = Polygon(
-                    points: [point, edge.start, edge.end],
-                    verticesByPosition: verticesByPosition,
-                    faceNormal: faceNormal,
-                    material: material
-                ) else {
-                    assertionFailure()
-                    return false
-                }
-                append(triangle)
-            }
-            return true
-        }
-        // Extend polygons to include point
-        guard facing.isEmpty else {
-            return addTriangles(with: facing.boundingEdges, faceNormal: nil)
-        }
-        // This coplanar expansion only works for planar hulls. A coplanar point outside
-        // a face of a 3D hull also requires new side faces, so the seeded implementation
-        // cannot safely incorporate it here.
-        guard !coplanar.isEmpty, coplanar.count % 2 == 0, arePlanar else {
-            // A point behind every face is already inside the hull. A coplanar
-            // point outside the matching face is not: silently skipping it
-            // leaves that face inside the eventual hull. Let the caller retry
-            // using the unseeded vertex-set implementation instead.
-            return coplanar.isEmpty
-        }
-        for (plane, polygons) in coplanar {
-            guard let polygon = polygons.first else { continue }
-            let edges = polygons.boundingEdges.compactMap {
-                let edgePlane = polygon.edgePlane(for: $0)
-                if point.compare(with: edgePlane) == .front {
-                    return $0.inverted()
-                }
-                return nil
-            }
-            guard addTriangles(with: edges, faceNormal: plane.normal) else {
-                return false
-            }
-        }
-        assert(groupedByPlane { false }.allSatisfy(\.polygons.coplanarPolygonsAreConvex))
-        return true
     }
 }
 
@@ -1796,11 +1295,6 @@ private struct HullVertexMatch {
     let weight: Double
 }
 
-private struct QuickHullFace {
-    let polygon: Polygon
-    var outside = [Vector]()
-}
-
 private extension Collection<Polygon> {
     func correctingHullNormals() -> [Polygon] {
         arePlanar ? Array(self) : map { polygon in
@@ -1903,25 +1397,3 @@ private extension Collection<Polygon> {
         return result
     }
 }
-
-#if canImport(Dispatch) && !arch(wasm32)
-
-import Dispatch
-
-private func inParallel(_ op1: @Sendable () -> Void, _ op2: @Sendable () -> Void) {
-    DispatchQueue.concurrentPerform(iterations: 2) { index in
-        switch index {
-        case 0: op1()
-        default: op2()
-        }
-    }
-}
-
-#else
-
-private func inParallel(_ op1: @Sendable () -> Void, _ op2: @Sendable () -> Void) {
-    op1()
-    op2()
-}
-
-#endif

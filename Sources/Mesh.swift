@@ -777,13 +777,8 @@ extension Mesh {
                     guard !isCancelled() else { return false }
                     let bounds = a.bounds.intersection(b.bounds)
                     guard bounds.hasPositiveVolume else { continue }
-                    // The smaller shell cannot enclose the larger one. If they overlap,
-                    // some of its surface must be inside the larger shell.
-                    let tree = a.bsp(isCancelled: isCancelled)
-                    if let point = b.polygons.first?.vertices.first?.position,
-                       tree.intersects(point, isCancelled: isCancelled) { return true }
-                    let faces = b.polygons.filter { $0.bounds.intersects(bounds) }
-                    if !tree.clip(faces, .lessThan, isCancelled).isEmpty { return true }
+                    if a.reaches(into: b, within: bounds, isCancelled: isCancelled) { return true }
+                    if b.reaches(into: a, within: bounds, isCancelled: isCancelled) { return true }
                 }
             }
             return false
@@ -889,13 +884,14 @@ private extension Mesh {
             let cancellation = CancellationState()
             @Sendable func cancelled() -> Bool { cancellation.check(isCancelled) }
             let parts = Mesh(storage: self).overlappingSolids(isCancelled: cancelled)
-            // Union can build component trees in parallel. Do this outside the parent lock.
-            let boundary = parts.count <= 1 ? polygons : Mesh.union(parts, isCancelled: cancelled).polygons
             return bspLock.withLock {
                 if let bsp = bspIfSet { return bsp }
                 let bsp = BSP(
-                    unchecked: boundary, isKnownConvex: initiallyConvex,
-                    isComposite: !parts.isEmpty, cancelled
+                    unchecked: polygons,
+                    parts: parts,
+                    isPlanar: isPlanar,
+                    isKnownConvex: initiallyConvex,
+                    cancelled
                 )
                 if cancelled() { return bsp }
                 return cached(\.bsp) { bsp }

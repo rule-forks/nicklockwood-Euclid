@@ -4,7 +4,7 @@ Building this package gives a work under the AGPL 3.0 (`LICENSE`) or under rule.
 
 A fork of `nicklockwood/Euclid`. Not affiliated with `nicklockwood`.
 
-The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, to be given over rule.codes' packages. This fork is in preparation. On rule.codes' packages stand its vectors, the trigonometry of its angles, the sRGB curve of its colours, the joining, cutting, hulls, sums and insets of its closed paths, the insets, triangles and convex pieces of its polygons, a polygon's split along a plane, the filling of closed paths, the inset of closed solids, and the reading and writing of STL, PLY, OBJ, MTL and OFF files. The rest is still the original's code.
+The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, to be given over rule.codes' packages. This fork is in preparation. On rule.codes' packages stand its vectors, the trigonometry of its angles, the sRGB curve of its colours, the joining, cutting, hulls, sums and insets of its closed paths, the insets, triangles and convex pieces of its polygons, a polygon's split along a plane, the filling of closed paths, the inset of closed solids, the joining, cutting and intersecting of meshes, their parts in front of a plane or outside of another mesh, convex hulls and Minkowski sums, and the reading and writing of STL, PLY, OBJ, MTL and OFF files. The rest is still the original's code.
 
 Code that is written against the original builds against this package when its manifest changes the lines below. The module is still `Euclid`, and the original's own tests pass against it on Linux and macOS, except those listed under What differs.
 
@@ -40,8 +40,17 @@ No rule.codes package depends on this one.
 
 ## What differs from Euclid
 
+- test `EuclidTests.LineSegmentCSGTests.testClipAdjoiningSegmentsToSphere`: it asks for a line outside a sphere in three pieces, one of which is 1e-16 long. The fork gives the line in one piece, with the same ends.
+- test `EuclidTests.MeshCSGTests.testIntersectionOfAdjacentBoxes`: two boxes that only touch share no volume. The original gives a flat face, and the comment in its test says that this should probably be empty. The fork's result is empty.
+- test `EuclidTests.MeshCSGTests.testSubtractIsDeterministic`: it asks for 188 faces. The fork needs 176 for the same volume, and its solid is closed, where the original's has 408 open edges.
+- test `EuclidTests.MeshCSGTests.testUnionIsDeterministic`: it asks for 236 faces. The fork needs 224 for the same volume, and its solid is closed, where the original's has 408 open edges.
+- test `EuclidTests.MeshCSGTests.testXorIsDeterministic`: it asks for 322 faces. The fork needs 310 for the same volume, and its solid is closed, where the original's has 364 open edges.
+- test `EuclidTests.MeshTests.testMakeWatertightIsDeterministic`: it asks that a cube without a sphere has open edges, and counts the triangles before and after their repair. The fork's solid is closed to begin with.
 - test `EuclidTests.PathCSGTests.testPathBooleansPreserveCurvatureAndColors`: it cuts a circle of 16 corners with a square that only touches it, and asks for a corner that is not curved. The square takes nothing away, so the fork gives the circle back with its 16 curved corners. The original moves two of the corners by 1e-12 while it fills and cuts, and no longer sees that they are on the curve.
 - test `EuclidTests.PLYImportTests.testCanonicalColorPropertiesTakePrecedenceOverDiffuseAliases`: its file declares a property as `uchar`, a whole number from 0 to 255, and gives it the values 0.9, 0.8 and 0.7. The PLY format has no such value, so the fork refuses the file.
+- test `EuclidTests.PolygonTests.testWatertightMeshDetesselated`: it asks for 1330 faces in a cube without a sphere, and 939 after they are joined. The fork needs 1168 and 844 for the same volume.
+- test `EuclidTests.RegressionTests.testMakeDifferenceWatertight`: it asks that a ring without a sphere has open edges, and then repairs it. The fork's solid is closed to begin with, with 2817 faces for 2886.
+- test `EuclidTests.RegressionTests.testMakeDifferenceWatertight2`: it asks the same of a pot. The fork's solid is closed to begin with.
 - test `EuclidTests.RegressionTests.testMakeExtrudedTextWatertight` on macOS: it extrudes the word "Hello" along a curve, asks that the solid has open edges, and then repairs it. The fork's solid has none to begin with.
 - test `EuclidTests.TextTests.testLowercaseTextFillDoesNotNeedDetessellation` on macOS: it asks for 206 triangles in the filled word "hello". The original adds corners on the outline of a letter with a hole. The fork uses only the letter's own corners and needs 202 for the same area.
 - test `EuclidTests.TextTests.testLowercaseEFillHasNoScanlineArtifacts` on macOS: it asks for 88 triangles in both sides of a filled "e". The fork needs 86, for the same reason.

@@ -93,7 +93,7 @@ public extension Polygon {
         guard bounds.intersects(mesh.bounds) else {
             return [self]
         }
-        return BSP(mesh, isCancelled).clip([self], .greaterThan, isCancelled)
+        return [self].divided(by: mesh, isCancelled: isCancelled).outside
     }
 
     /// Projects the polygon orthogonally onto a plane.
@@ -197,125 +197,6 @@ extension Polygon {
 }
 
 extension Polygon {
-    func clip(
-        to polygons: [Polygon],
-        _ inside: inout [Polygon],
-        _ outside: inout [Polygon],
-        _ id: inout Int,
-        _ isCancelled: CancellationHandler
-    ) {
-        var toTest = tessellate()
-        for (index, polygon) in polygons.tessellate(isCancelled: isCancelled).enumerated()
-            where !toTest.isEmpty
-        {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                return
-            }
-            var _outside = [Polygon]()
-            for (index, testedPolygon) in toTest.enumerated() {
-                if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                    return
-                }
-                polygon.clip(testedPolygon, &inside, &_outside, &id, isCancelled)
-            }
-            toTest = _outside
-        }
-        outside += toTest
-    }
-
-    /// Put the polygon in the correct list, splitting it when necessary
-    func split(
-        along plane: Plane,
-        _ coplanar: inout [Polygon],
-        _ front: inout [Polygon],
-        _ back: inout [Polygon],
-        _ id: inout Int,
-        _ isCancelled: CancellationHandler
-    ) {
-        switch compare(with: plane) {
-        case .coplanar:
-            coplanar.append(self)
-        case .front:
-            front.append(self)
-        case .back:
-            back.append(self)
-        case .spanning:
-            split(spanning: plane, &front, &back, &id, isCancelled)
-        }
-    }
-
-    func split(
-        spanning plane: Plane,
-        _ front: inout [Polygon],
-        _ back: inout [Polygon],
-        _ id: inout Int,
-        _ isCancelled: CancellationHandler
-    ) {
-        assert(compare(with: plane) == .spanning)
-        var polygon = self
-        if polygon.id == 0 {
-            id += 1
-            polygon.id = id
-        }
-        guard polygon.isConvex else {
-            var coplanar = [Polygon]()
-            for (index, polygon) in polygon.tessellate(isCancelled: isCancelled).enumerated() {
-                if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                    return
-                }
-                polygon.split(along: plane, &coplanar, &front, &back, &id, isCancelled)
-            }
-            return
-        }
-        var f = [Vertex](), b = [Vertex]()
-        var v0 = polygon.vertices.last!, t0 = v0.position.compare(with: plane)
-        for (index, v1) in polygon.vertices.enumerated() {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                return
-            }
-            if t0 != .back {
-                f.append(v0)
-            }
-            if t0 != .front {
-                b.append(v0)
-            }
-            let t1 = v1.position.compare(with: plane)
-            if t0.union(t1) == .spanning {
-                let t = (plane.w - plane.normal.dot(v0.position)) /
-                    plane.normal.dot(v1.position - v0.position)
-                let v = v0.lerp(v1, t)
-                if f.last?.position != v.position, f.first?.position != v.position {
-                    f.append(v)
-                }
-                if b.last?.position != v.position, b.first?.position != v.position {
-                    b.append(v)
-                }
-            }
-            v0 = v1
-            t0 = t1
-        }
-        if !verticesAreDegenerate(f) {
-            front.append(Polygon(
-                unchecked: f,
-                plane: polygon.plane,
-                isConvex: true,
-                sanitizeNormals: false,
-                material: material,
-                id: polygon.id
-            ))
-        }
-        if !verticesAreDegenerate(b) {
-            back.append(Polygon(
-                unchecked: b,
-                plane: polygon.plane,
-                isConvex: true,
-                sanitizeNormals: false,
-                material: material,
-                id: polygon.id
-            ))
-        }
-    }
-
     /// Get all edges intersecting the plane
     func intersect(with plane: Plane, segments: inout Set<LineSegment>) {
         var wasFront = false, wasBack = false
@@ -358,33 +239,6 @@ extension Polygon {
             t0 = t1
         }
         assertionFailure()
-    }
-}
-
-private extension Polygon {
-    func clip(
-        _ coplanarPolygon: Polygon,
-        _ inside: inout [Polygon],
-        _ outside: inout [Polygon],
-        _ id: inout Int,
-        _ isCancelled: CancellationHandler
-    ) {
-        assert(isConvex)
-        assert(coplanarPolygon.compare(with: plane) == .coplanar)
-        var polygon = coplanarPolygon
-        var coplanar = [Polygon]()
-        for (index, plane) in edgePlanes.enumerated() {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                return
-            }
-            var back = [Polygon]()
-            polygon.split(along: plane, &coplanar, &outside, &back, &id, isCancelled)
-            guard let p = back.first else {
-                return
-            }
-            polygon = p
-        }
-        inside.append(polygon)
     }
 }
 

@@ -1,0 +1,172 @@
+//
+//  SolidTests.swift
+//  EuclidTests
+//
+
+@testable import Euclid
+import Foundation
+import XCTest
+
+/// Solids that rule.codes joins and cuts: laws that need no expected number from the original.
+final class SolidTests: XCTestCase {
+    private struct Chance: RandomNumberGenerator {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    private static func solid(_ kind: Int, _ chance: inout Chance) -> Mesh {
+        func number(_ range: ClosedRange<Double>) -> Double { .random(in: range, using: &chance) }
+        let mesh: Mesh = switch kind {
+        case 0: .cube(size: number(0.5 ... 1.5))
+        case 1: .sphere(radius: number(0.4 ... 0.9), slices: 12)
+        case 2: .cylinder(radius: number(0.3 ... 0.8), height: number(0.5 ... 1.5), slices: 12)
+        case 3: .cone(radius: number(0.3 ... 0.8), height: number(0.5 ... 1.5), slices: 12)
+        default: .icosahedron(radius: number(0.4 ... 0.9))
+        }
+        let turn = Rotation(
+            roll: .degrees(number(0 ... 360)), yaw: .degrees(number(0 ... 360)), pitch: .degrees(number(0 ... 360))
+        )
+        return mesh.rotated(by: turn)
+            .translated(by: Vector(number(-0.4 ... 0.4), number(-0.4 ... 0.4), number(-0.4 ... 0.4)))
+    }
+
+    private static let pairs: [(Mesh, Mesh)] = {
+        var chance = Chance(state: 20_261_224)
+        return (0 ..< 60).map { i in (solid(i % 5, &chance), solid((i / 5) % 5, &chance)) }
+    }()
+
+    func testRandomSolidsKeepTheLawsOfVolume() {
+        for (index, (a, b)) in Self.pairs.prefix(20).enumerated() {
+            let union = a.union(b), difference = a.subtracting(b), intersection = a.intersection(b)
+            let either = a.symmetricDifference(b)
+            for mesh in [union, difference, intersection, either] {
+                XCTAssertTrue(mesh.isWatertight, "pair \(index)")
+            }
+            let (first, second) = (a.signedVolume, b.signedVolume)
+            XCTAssertEqual(union.signedVolume + intersection.signedVolume, first + second, accuracy: 1e-8)
+            XCTAssertEqual(difference.signedVolume + intersection.signedVolume, first, accuracy: 1e-8)
+            XCTAssertEqual(either.signedVolume, union.signedVolume - intersection.signedVolume, accuracy: 1e-8)
+        }
+    }
+
+    func testPlanesDivideRandomSolidsWithoutLoss() throws {
+        for (index, (a, _)) in Self.pairs.prefix(20).enumerated() {
+            let plane = try XCTUnwrap(Plane(normal: Vector(0.3, -0.5, 0.8), pointOnPlane: a.bounds.center))
+            let front = a.clipped(to: plane, fill: Color.red)
+            let back = a.clipped(to: plane.inverted(), fill: Color.red)
+            XCTAssertTrue(front.isWatertight && back.isWatertight, "solid \(index)")
+            XCTAssertEqual(front.signedVolume + back.signedVolume, a.signedVolume, accuracy: 1e-8)
+            let caps = front.polygons.filter { $0.material == Color.red as Mesh.Material }
+            let section = Mesh.fill(a.intersection(with: plane), faces: .front)
+            XCTAssertGreaterThan(caps.surfaceArea, 0)
+            XCTAssertEqual(caps.surfaceArea, section.surfaceArea, accuracy: 1e-8)
+            let open = a.split(along: plane)
+            XCTAssertEqual(
+                (open.front?.surfaceArea ?? 0) + (open.back?.surfaceArea ?? 0), a.surfaceArea, accuracy: 1e-8
+            )
+        }
+    }
+
+    func testAChainOfJoinsDoesNotSplinterItsFaces() {
+        let cylinder = Mesh.cylinder(radius: 0.225, height: 1.2, slices: 8)
+            .rotated(by: Rotation(roll: .halfPi)).translated(by: [0.45, 0, 0])
+        let source = Mesh.union([.cube(), cylinder]).inset(by: 0.06)
+        let sphere = Mesh.sphere(radius: 0.06, slices: 8)
+        let parts = [source] + source.polygons.prefix(12).map { sphere.minkowskiSum(with: $0) }
+        let chain = parts.dropFirst().reduce(parts[0]) { $0.union($1) }
+        let whole = Mesh.union(parts)
+        XCTAssertTrue(chain.isWatertight && whole.isWatertight)
+        XCTAssertEqual(chain.signedVolume, whole.signedVolume, accuracy: 1e-7)
+        XCTAssertLessThan(chain.polygons.count, 400)
+    }
+
+    func testValuesOfTheCornersAreCarriedOver() {
+        let floor = Mesh.cube(size: 2, material: Color.blue).mapVertexColors { _ in .green }
+        let cut = floor.subtracting(Mesh.cube(size: 1, material: Color.red).translated(by: [1, 0, 0]))
+        XCTAssertEqual(Set(cut.materials.compactMap { $0 as? Color }), [.red, .blue])
+        for polygon in cut.polygons {
+            for vertex in polygon.vertices {
+                XCTAssertTrue(vertex.normal.isApproximatelyEqual(to: polygon.plane.normal))
+                XCTAssertEqual(vertex.color, polygon.material == Color.blue as Mesh.Material ? .green : .white)
+            }
+        }
+    }
+
+    func testABubbleOfAnotherMaterialStaysWhereNothingCutsIt() {
+        let ice = Mesh.cube(size: 4, material: Color.white)
+        let bubble = Mesh.sphere(radius: 0.5, slices: 8, material: Color.blue)
+        let cut = ice.merge(bubble).subtracting(Mesh.cube(size: 2).translated(by: [2, 2, 2]))
+        XCTAssertEqual(cut.polygons.filter { $0.material == Color.blue as Mesh.Material }.count, bubble.polygons.count)
+        XCTAssertEqual(cut.signedVolume, 63 + bubble.signedVolume, accuracy: 1e-8)
+    }
+
+    func testAnOpenSurfaceLosesOnlyWhatLiesInTheSolid() {
+        let sheet = Mesh.fill(.square(size: 4), faces: .front)
+        let hill = Mesh([sheet.polygons[0]] + Mesh.cube(size: 1).translated(by: [3, 0, 0]).polygons.dropLast())
+        XCTAssertFalse(hill.isWatertight)
+        let cut = hill.clipped(to: .cube(size: 2))
+        XCTAssertEqual(cut.surfaceArea, hill.surfaceArea - 4, accuracy: 1e-8)
+        XCTAssertEqual(hill.subtracting(.cube(size: 2)).surfaceArea, cut.surfaceArea, accuracy: 1e-8)
+    }
+
+    func testPointsAndLinesInRandomSolids() {
+        var chance = Chance(state: 6596)
+        for (a, b) in Self.pairs.prefix(20) {
+            let solid = a.union(b)
+            for _ in 0 ..< 50 {
+                func place() -> Vector {
+                    Vector(
+                        .random(in: -1.5 ... 1.5, using: &chance), .random(in: -1.5 ... 1.5, using: &chance),
+                        .random(in: -1.5 ... 1.5, using: &chance)
+                    )
+                }
+                let (start, end) = (place(), place())
+                XCTAssertEqual(solid.intersects(start), a.intersects(start) || b.intersects(start))
+                guard let line = LineSegment(start: start, end: end) else { continue }
+                let outside = line.clipped(to: solid)
+                XCTAssertEqual(
+                    Path.line(start, end).clipped(to: solid).length, outside.reduce(0) { $0 + $1.length }, accuracy: 1e-8
+                )
+                for part in outside {
+                    XCTAssertFalse(solid.intersects(part.start.lerp(part.end, 0.5)))
+                }
+            }
+        }
+    }
+
+    func testEachOperationAsksWhetherItIsCancelled() {
+        let a = Mesh.sphere(slices: 16), b = Mesh.cube(size: 0.8)
+        let operations: [(String, (@escaping CancellationHandler) -> Mesh)] = [
+            ("union", { a.union(b, isCancelled: $0) }),
+            ("subtracting", { a.subtracting(b, isCancelled: $0) }),
+            ("intersection", { a.intersection(b, isCancelled: $0) }),
+            ("symmetricDifference", { a.symmetricDifference(b, isCancelled: $0) }),
+            ("stencil", { a.stencil(b, isCancelled: $0) }),
+            ("clipped to a mesh", { a.clipped(to: b, isCancelled: $0) }),
+            ("clipped to a plane", { a.clipped(to: .yz, fill: Color.red, isCancelled: $0) }),
+            ("convexHull", { a.convexHull(with: b, isCancelled: $0) }),
+        ]
+        for (name, operation) in operations {
+            nonisolated(unsafe) var whole = 0
+            let result = operation {
+                whole += 1
+                return false
+            }
+            XCTAssertGreaterThan(whole, name == "convexHull" ? 0 : 10, name)
+            nonisolated(unsafe) var asked = 0
+            let stopped = operation {
+                asked += 1
+                return asked > whole / 2
+            }
+            XCTAssertLessThan(asked, whole, name)
+            XCTAssertNotEqual(stopped, result, name)
+        }
+    }
+}

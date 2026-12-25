@@ -188,7 +188,6 @@ extension Mesh: PlaneComparable {
         case .back:
             .back
         case .coplanar, .spanning:
-            // TODO: can we optimize this using BSP?
             polygons.compare(with: plane)
         }
     }

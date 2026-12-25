@@ -98,51 +98,6 @@ private func boundsTest(
 }
 
 extension LineSegment {
-    func clip(
-        to coplanarPolygons: [Polygon],
-        _ inside: inout [LineSegment],
-        _ outside: inout [LineSegment],
-        _ isCancelled: CancellationHandler
-    ) {
-        var toTest = [self]
-        for (index, polygon) in coplanarPolygons.tessellate(isCancelled: isCancelled).enumerated()
-            where !toTest.isEmpty
-        {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                return
-            }
-            var _outside = [LineSegment]()
-            for (index, lineSegment) in toTest.enumerated() {
-                if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                    return
-                }
-                polygon.clip(lineSegment, &inside, &_outside, isCancelled)
-            }
-            toTest = _outside
-        }
-        outside += toTest
-    }
-
-    /// Put the line segment in the correct list, splitting it when necessary
-    /// - Note: The logic differs from the public method due to coplanar precision rules.
-    func split(
-        along plane: Plane,
-        _ coplanar: inout [LineSegment],
-        _ front: inout [LineSegment],
-        _ back: inout [LineSegment]
-    ) {
-        let distances = (start.signedDistance(from: plane), end.signedDistance(from: plane))
-        if PlaneComparison(signedDistance: distances.0) == .coplanar,
-           PlaneComparison(signedDistance: distances.1) == .coplanar
-        {
-            coplanar.append(self)
-        } else {
-            let segments = split(with: distances)
-            segments.front.map { front.append($0) }
-            segments.back.map { back.append($0) }
-        }
-    }
-
     /// Put the line segment in the correct list, splitting it when necessary
     /// - Note: Coplanar segments are treated as being behind the plane.
     func split(
@@ -171,32 +126,5 @@ extension LineSegment {
             )
             return a > 0 ? segments : (segments.1, segments.0)
         }
-    }
-}
-
-private extension Polygon {
-    func clip(
-        _ coplanarSegment: LineSegment,
-        _ inside: inout [LineSegment],
-        _ outside: inout [LineSegment],
-        _ isCancelled: CancellationHandler
-    ) {
-        assert(isConvex)
-        assert(coplanarSegment.compare(with: plane) == .coplanar)
-        var lineSegment = coplanarSegment
-        var coplanar = [LineSegment]()
-        for (index, plane) in edgePlanes.enumerated() {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() {
-                return
-            }
-            var back = [LineSegment]()
-            lineSegment.split(along: plane, &coplanar, &outside, &back)
-            back.append(contentsOf: coplanar)
-            guard let s = back.first else {
-                return
-            }
-            lineSegment = s
-        }
-        inside.append(lineSegment)
     }
 }
