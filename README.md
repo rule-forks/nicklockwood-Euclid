@@ -54,6 +54,9 @@ No rule.codes package depends on this one.
 - test `EuclidTests.RegressionTests.testMakeDifferenceWatertight`: it asks that a ring without a sphere has open edges, and then repairs it. The fork's solid is closed to begin with, with 2817 faces for 2886.
 - test `EuclidTests.RegressionTests.testMakeDifferenceWatertight2`: it asks the same of a pot. The fork's solid is closed to begin with.
 - test `EuclidTests.RegressionTests.testMakeExtrudedTextWatertight` on macOS: it extrudes the word "Hello" along a curve, asks that the solid has open edges, and then repairs it. The fork's solid has none to begin with.
+- test `EuclidTests.RegressionTests.testMakeExtrudedTextWatertight2` on macOS: it sweeps the words "Hello World!" round a circle, takes a box away, asks that the rest has open edges, and then repairs it. The fork's solid is closed to begin with, and has the volume that the box leaves.
+- test `EuclidTests.MeshTests.testMakeExtrudedTextWatertight` on macOS: it asks the same of letters that are swept one by one and then joined.
+- test `EuclidTests.MeshTests.testMakeCompoundExtrudedTextWatertight` on macOS: it asks the same of letters that are swept as one path.
 - test `EuclidTests.TextTests.testLowercaseTextFillDoesNotNeedDetessellation` on macOS: it asks for 206 triangles in the filled word "hello". The original adds corners on the outline of a letter with a hole. The fork uses only the letter's own corners and needs 202 for the same area.
 - test `EuclidTests.TextTests.testLowercaseEFillHasNoScanlineArtifacts` on macOS: it asks for 88 triangles in both sides of a filled "e". The fork needs 86, for the same reason.
 

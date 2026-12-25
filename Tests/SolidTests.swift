@@ -7,6 +7,10 @@
 import Foundation
 import XCTest
 
+#if canImport(CoreText)
+import CoreText
+#endif
+
 /// Solids that rule.codes joins and cuts: laws that need no expected number from the original.
 final class SolidTests: XCTestCase {
     private struct Chance: RandomNumberGenerator {
@@ -72,6 +76,25 @@ final class SolidTests: XCTestCase {
                 (open.front?.surfaceArea ?? 0) + (open.back?.surfaceArea ?? 0), a.surfaceArea, accuracy: 1e-8
             )
         }
+    }
+
+    func testABoxDividesSweptLettersWithoutLoss() {
+        #if canImport(CoreText)
+        let font = CTFontCreateWithName("comic sans ms" as CFString, 1, nil)
+        let letters = Path.text("Hello\nWorld!", font: font, detail: 2)
+        let circle = Path.circle(radius: 0.5, segments: 16)
+        let box = Mesh.cube(size: 12).translated(by: [6, 0])
+        for text in [
+            Mesh.union(letters.map { .extrude($0, along: circle) }),
+            Mesh.extrude(Path(subpaths: letters), along: circle),
+        ] {
+            let outside = text.subtracting(box), inside = text.intersection(box)
+            XCTAssertTrue(outside.isWatertight && inside.isWatertight)
+            XCTAssertGreaterThan(outside.signedVolume, 1)
+            XCTAssertGreaterThan(inside.signedVolume, 1)
+            XCTAssertEqual(outside.signedVolume + inside.signedVolume, text.signedVolume, accuracy: 1e-6)
+        }
+        #endif
     }
 
     func testAChainOfJoinsDoesNotSplinterItsFaces() {
