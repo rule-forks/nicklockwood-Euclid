@@ -34,6 +34,8 @@ swift package config set-mirror --original https://github.com/nicklockwood/Eucli
 
 This works for a dependency that writes `.product(name: "Euclid", package: "Euclid")`. It does not work for one that writes `"Euclid"` alone, because SwiftPM then finds no package of that name; that dependency must change its manifest first. Without a mirror SwiftPM refuses two packages with the same module.
 
+On Apple platforms a mirror helps only where the package that takes the original declares version 27 too: SwiftPM refuses a package that depends on one with a higher minimum version than its own. Most libraries declare a lower one, and such a library needs a fork of its own before it can stand beside this one there. Linux has no such limit.
+
 Name the branch `main`: there are no version tags until rule.codes' packages have theirs. It builds with Swift 6.4. CocoaPods, Carthage and the Xcode project of the original are not part of this fork.
 
 No rule.codes package depends on this one.
