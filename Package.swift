@@ -15,8 +15,11 @@ let package = Package(
         .library(name: "Euclid", targets: ["Euclid"])
     ],
     dependencies: [
+        .package(url: "https://github.com/rule-codes/3d-systems-stl", branch: "main"),
+        .package(url: "https://github.com/rule-codes/byte", branch: "main"),
         .package(url: "https://github.com/rule-codes/direction", branch: "main"),
         .package(url: "https://github.com/rule-codes/geometry", branch: "main", traits: ["Affine"]),
+        .package(url: "https://github.com/rule-codes/geomview", branch: "main"),
         .package(url: "https://github.com/rule-codes/hull", branch: "main"),
         .package(url: "https://github.com/rule-codes/iec-61966-2-1", branch: "main"),
         .package(url: "https://github.com/rule-codes/index", branch: "main"),
@@ -27,15 +30,21 @@ let package = Package(
         .package(url: "https://github.com/rule-codes/point", branch: "main"),
         .package(url: "https://github.com/rule-codes/polygon", branch: "main"),
         .package(url: "https://github.com/rule-codes/scale", branch: "main"),
+        .package(url: "https://github.com/rule-codes/stanford-ply", branch: "main"),
         .package(url: "https://github.com/rule-codes/trigonometry", branch: "main"),
         .package(url: "https://github.com/rule-codes/vector", branch: "main"),
+        .package(url: "https://github.com/rule-codes/wavefront-mtl", branch: "main"),
+        .package(url: "https://github.com/rule-codes/wavefront-obj", branch: "main"),
     ],
     targets: [
         .target(
             name: "Euclid",
             dependencies: [
+                .product(name: "3D Systems STL", package: "3d-systems-stl"),
+                .product(name: "Byte", package: "byte"),
                 .product(name: "Direction", package: "direction"),
                 .product(name: "Geometry", package: "geometry"),
+                .product(name: "Geomview OFF", package: "geomview"),
                 .product(name: "Hull", package: "hull"),
                 .product(name: "IEC 61966-2-1", package: "iec-61966-2-1"),
                 .product(name: "Index", package: "index"),
@@ -46,8 +55,11 @@ let package = Package(
                 .product(name: "Point", package: "point"),
                 .product(name: "Polygon", package: "polygon"),
                 .product(name: "Scale", package: "scale"),
+                .product(name: "Stanford PLY", package: "stanford-ply"),
                 .product(name: "Trigonometry", package: "trigonometry"),
                 .product(name: "Vector", package: "vector"),
+                .product(name: "Wavefront MTL", package: "wavefront-mtl"),
+                .product(name: "Wavefront OBJ", package: "wavefront-obj"),
             ],
             path: "Sources",
             swiftSettings: [

@@ -7,6 +7,8 @@
 //
 
 import Foundation
+internal import Wavefront_MTL
+internal import Wavefront_OBJ
 
 /// Dissolve maps use luminance unless MTL explicitly selects another channel.
 struct OBJOpacityMap {
@@ -30,82 +32,68 @@ struct OBJOpacityMap {
             url.resolvingSymlinksInPath().pathComponents.starts(with: root)
         }
         var result = [String: OBJOpacityMap]()
-        for line in obj.components(separatedBy: .newlines) {
-            var tokens = tokens(line)[...]
-            guard tokens.popFirst() == "mtllib", !tokens.isEmpty else { continue }
+        guard
+            let file = try? Wavefront.OBJ.File(
+                parsing: String(formatBytes: obj.formatBytes()[...]),
+                skipping: { _ in true }
+            )
+        else { return [:] }
+        for case .libraries(let words) in file.statements {
             func library(_ path: String) -> URL {
                 URL(fileURLWithPath: path, relativeTo: directory).standardizedFileURL
             }
-            let joined = library(tokens.joined(separator: " "))
-            let libraries = tokens.count > 1 && isLocal(joined) && FileManager.default.fileExists(atPath: joined.path) ?
-                [joined] : tokens.map(library)
+            let names = tokens(words.joined(separator: " "))
+            guard !names.isEmpty else { continue }
+            let joined = library(names.joined(separator: " "))
+            let libraries = names.count > 1 && isLocal(joined) && FileManager.default.fileExists(atPath: joined.path) ? [joined] : names.map(library)
             for url in libraries {
-                guard isLocal(url), let text = try? String(contentsOf: url) else { continue }
-                var name: String?
-                var dissolve: Double? = 1
-                for line in text.components(separatedBy: .newlines) {
-                    var tokens = Self.tokens(line)[...]
-                    switch tokens.popFirst() {
-                    case "newmtl":
-                        name = tokens.joined(separator: " ")
-                        dissolve = 1
-                        if let name { result[name] = nil }
-                    case let command? where command == "d" || command == "Tr":
-                        // Halo dissolve and invalid scalar values are left to the platform loader.
-                        if tokens.count == 1, let value = tokens.first.flatMap(Double.init), (0 ... 1).contains(value) {
-                            dissolve = command == "Tr" ? 1 - value : value
-                        } else {
-                            dissolve = nil
-                        }
-                        if let name, var map = result[name] {
-                            if let dissolve { map.dissolve = dissolve; result[name] = map }
-                            else { result[name] = nil }
-                        }
-                    case "map_d":
-                        guard let name else { continue }
-                        if let dissolve, var map = parse(&tokens, relativeTo: url.deletingLastPathComponent()),
-                           isLocal(map.url)
-                        {
-                            map.dissolve = dissolve
-                            result[name] = map
-                        } else {
-                            result[name] = nil
-                        }
-                    default: break
-                    }
+                guard isLocal(url), let text = try? String(contentsOf: url),
+                    let file = try? Wavefront.MTL.File(
+                        parsing: String(formatBytes: text.formatBytes()[...]),
+                        skipping: { _ in true }
+                    )
+                else { continue }
+                for material in file.materials {
+                    let name = tokens(material.name).joined(separator: " ")
+                    let map = OBJOpacityMap(material, relativeTo: url.deletingLastPathComponent())
+                    result[name] = map.flatMap { isLocal($0.url) ? $0 : nil }
                 }
             }
         }
         return result
     }
 
-    private static func parse(_ tokens: inout ArraySlice<String>, relativeTo directory: URL) -> OBJOpacityMap? {
-        var channel = Channel.luminance
-        while let option = tokens.first, option.hasPrefix("-") {
-            tokens.removeFirst()
-            switch option {
-            case "-imfchan":
-                guard let value = tokens.popFirst(), let selected = Channel(rawValue: value) else { return nil }
-                channel = selected
-            case "-blendu", "-blendv", "-clamp", "-cc", "-texres":
-                guard tokens.popFirst() != nil else { return nil }
-            case "-o", "-s", "-t":
-                var count = 0
-                while count < 3, let value = tokens.first, Double(value) != nil {
-                    tokens.removeFirst()
-                    count += 1
-                }
-                guard count > 0 else { return nil }
-            default:
-                // Leave unsupported modifiers such as value remapping (-mm) to the platform loader.
-                return nil
+    private init?(_ material: Wavefront.MTL.Material, relativeTo directory: URL) {
+        guard let map = material.map(.dissolve) else { return nil }
+        var dissolve = 1.0
+        for statement in material.statements {
+            switch statement {
+            case .dissolve(let value): dissolve = value
+            case .halo: dissolve = .nan
+
+            case .other(let line):
+                let words = Self.tokens(line)
+                if words.first == "Tr" { dissolve = words.count == 2 ? 1 - (Double(words[1]) ?? .nan) : .nan }
+
+            default: break
             }
         }
-        guard !tokens.isEmpty else { return nil }
-        return OBJOpacityMap(
-            url: URL(fileURLWithPath: tokens.joined(separator: " "), relativeTo: directory).standardizedFileURL,
-            channel: channel
-        )
+        guard (0...1).contains(dissolve) else { return nil }
+        var channel = Channel.luminance
+        for option in map.options {
+            switch option.name {
+            case .channel:
+                guard let selected = option.values.first.flatMap(Channel.init(rawValue:)) else { return nil }
+                channel = selected
+            case .blendU, .blendV, .clamp, .correction, .resolution, .offset, .scale, .turbulence: break
+            case .bump, .boost, .range, .type: return nil
+            }
+        }
+        let name = Self.tokens(map.name).joined(separator: " ")
+        guard !name.isEmpty else { return nil }
+        self.url = URL(fileURLWithPath: name, relativeTo: directory).standardizedFileURL
+        self.channel = channel
+        self.dissolve = dissolve
     }
 
     private static func tokens(_ line: String) -> [String] {

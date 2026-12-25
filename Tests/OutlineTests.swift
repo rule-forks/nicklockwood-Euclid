@@ -43,4 +43,33 @@ final class OutlineTests: XCTestCase {
         XCTAssertEqual(front.map(\.area), [2])
         XCTAssertEqual(back.map(\.area), [4])
     }
+
+    func testRingKeepsItsAreaWhenTriangulated() throws {
+        for segments in [4, 7, 24] {
+            let ring = Path(subpaths: [.circle(radius: 1, segments: segments), .circle(radius: 0.5, segments: segments)])
+            let mesh = Mesh.fill(ring, faces: .front)
+            let triangles = mesh.triangulate()
+            XCTAssertEqual(mesh.polygons.count, 1)
+            XCTAssertEqual(triangles.polygons.count, 2 * segments)
+            XCTAssertEqual(triangles.surfaceArea, mesh.surfaceArea, accuracy: 1e-9)
+            XCTAssertTrue(triangles.polygons.allSatisfy { $0.plane.normal.dot(.unitZ) > 0 })
+        }
+    }
+
+    func testTwistedHoleTakesAwayTheVolumeOfItsOwnLoft() {
+        func sections(_ size: Double) -> [Path] {
+            (0 ... 6).map {
+                Path.square(size: size).rotated(by: .roll(.degrees(Double($0) * 8))).translated(by: [0, 0, Double($0)])
+            }
+        }
+        let solid = Mesh.loft(sections(4)).signedVolume
+        for size in [1.0, 1.7, 3] {
+            let rings = zip(sections(4), sections(size)).map { Path(subpaths: [$0, $1]) }
+            XCTAssertEqual(
+                Mesh.loft(rings).signedVolume,
+                solid - Mesh.loft(sections(size)).signedVolume,
+                accuracy: 1e-9
+            )
+        }
+    }
 }

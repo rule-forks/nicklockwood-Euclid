@@ -6,6 +6,10 @@
 //  Copyright © 2026 Nick Lockwood. All rights reserved.
 //
 
+internal import Mesh
+internal import Point
+internal import Polygon
+
 public extension Mesh {
     /// Applies a uniform inset to the faces of the mesh.
     /// - Parameters:
@@ -39,6 +43,8 @@ public extension Mesh {
                 isCancelled: isCancelled
             )
         }
+        if let moved = offsetSurface(by: distance, isCancelled: isCancelled) { return moved }
+        guard !isCancelled() else { return .empty }
         var hasFoldedFaces = false
         var mesh = Mesh(polygons.insetFaces(
             by: distance,
@@ -87,6 +93,25 @@ public extension Mesh {
 }
 
 private extension Mesh {
+    func offsetSurface(by distance: Double, isCancelled: CancellationHandler) -> Mesh? {
+        let faces = polygons.map { polygon in
+            let corners = polygon.vertices.map { Point::Point(x: $0.position.x, y: $0.position.y, z: $0.position.z) }
+            return Polygon::Polygon(corners[0], corners[1], corners[2], remaining: Array(corners.dropFirst(3)))
+        }
+        let surface = Mesh::Mesh(faces).welded
+        guard let moved = try? surface.offset(by: -distance, isCancelled: isCancelled) else { return nil }
+        var result = [Polygon]()
+        for (polygon, face) in zip(polygons, moved.faces) {
+            let vertices = zip(polygon.vertices, face.vertices).map { vertex, index in
+                let point = moved.vertices[Int(bitPattern: index)]
+                return vertex.withPosition(Vector(point.x, point.y, point.z))
+            }
+            guard let polygon = Polygon(vertices, material: polygon.material) else { return nil }
+            result.append(polygon)
+        }
+        return Mesh(result)
+    }
+
     /// Extract the inward distance surface when moving the original faces folds a solid.
     func rebuildingFoldedInset(by distance: Double, isCancelled: CancellationHandler) -> Mesh? {
         guard !isCancelled(), polygons.allSatisfy({ $0.vertices.count == 3 }),

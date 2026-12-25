@@ -242,6 +242,37 @@ func verticesAreConvex(_ vertices: some Collection<Vertex>) -> Bool {
     return pointsAreConvex(vertices.map(\.position))
 }
 
+func weaklySimpleRings(_ points: [Vector], normal: Vector) -> [[Int]]? {
+    guard Set(points).count < points.count else { return [Array(points.indices)] }
+    struct Side: Hashable { let start, end: Vector }
+    func side(_ index: Int) -> Side { Side(start: points[index], end: points[(index + 1) % points.count]) }
+    var sides = [Side: Int]()
+    for index in points.indices {
+        let side = side(index)
+        if sides.removeValue(forKey: Side(start: side.end, end: side.start)) == nil {
+            guard sides.updateValue(index, forKey: side) == nil else { return nil }
+        }
+    }
+    var next = [Vector: Int]()
+    for (side, index) in sides {
+        guard next.updateValue(index, forKey: side.start) == nil else { return nil }
+    }
+    var rings = [[Int]]()
+    for start in sides.values.sorted() where next[points[start]] != nil {
+        var ring = [Int]()
+        var place = points[start]
+        while let index = next.removeValue(forKey: place) {
+            ring.append(index)
+            place = side(index).end
+        }
+        guard place == points[start], ring.count > 2 else { return nil }
+        rings.append(ring)
+    }
+    let outlines = rings.indices.filter { rings[$0].map { points[$0] }.vectorArea.dot(normal) > 0 }
+    guard outlines.count == 1 else { return nil }
+    return [rings.remove(at: outlines[0])] + rings
+}
+
 func triangulateVertices(
     _ vertices: [Vertex],
     plane: Plane?,
@@ -400,19 +431,16 @@ func triangulateVertices(
             let place = flat.flattenPoint(vertex.position)
             return Point::Point(x: place.x, y: place.y)
         }
-        guard
-            let mesh = try? Mesh::Mesh(
-                filling: Polygon::Polygon(
-                    corners[0],
-                    corners[1],
-                    corners[2],
-                    remaining: Array(corners.dropFirst(3))
-                )
-            )
-        else { return [] }
+        guard let rings = weaklySimpleRings(vertices.map(\.position), normal: normal) else { return [] }
+        let outlines = rings.map { ring in
+            let points = ring.map { corners[$0] }
+            return Polygon::Polygon(points[0], points[1], points[2], remaining: Array(points.dropFirst(3)))
+        }
+        guard let mesh = try? Mesh::Mesh(filling: outlines[0], holes: Array(outlines.dropFirst())) else { return [] }
+        let order = rings.flatMap { $0 }
         let isReversed = flattenedPointsSignedArea(vertices.map { flat.flattenPoint($0.position) }) < 0
         let triangles = mesh.faces.map { face in
-            let indices = face.vertices.map { Int(bitPattern: $0) }
+            let indices = face.vertices.map { order[Int(bitPattern: $0)] }
             return isReversed ? indices.reversed() : indices
         }
         return triangles.contains { verticesAreDegenerate($0.map { vertices[$0] }) } ? [] : triangles

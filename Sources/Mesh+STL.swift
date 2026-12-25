@@ -6,10 +6,13 @@
 //  Copyright © 2023 Nick Lockwood. All rights reserved.
 //
 
+internal import Byte
 import Foundation
+internal import Point
+internal import Vector
+internal import _D_Systems_STL
 
-private let headerSize = 80
-private let triangleSize = 50
+private typealias STL = `3DSystems`.STL
 
 // MARK: Export
 
@@ -83,16 +86,19 @@ public extension Mesh {
         var cancellationCountdown = cancellationCheckInterval
         try checkCancellation(isCancelled)
         let triangles = triangulate(isCancelled: isCancelled).polygons
-        let strings = try triangles.map { polygon in
+        let facets = try triangles.map { polygon in
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            return polygon.stlString(options: options)
+            return polygon.facet(zeroNormal: options.zeroNormals, attribute: 0)
         }
+        let empty = "solid\n"
+        let end = "endsolid\n"
+        let layout = STL.Layout(facet: "", loop: options.indent, vertex: options.indent + options.indent)
+        let text = try readingModel {
+            try STL(facets: facets).text(layout: layout, isCancelled: isCancelled, number: \.compactString)
+        }
+        let body = String(formatBytes: text.dropFirst(empty.utf8.count).dropLast(end.utf8.count))
         try checkCancellation(isCancelled)
-        return """
-        solid \(options.name)
-        \(strings.joined(separator: "\n"))
-        endsolid \(options.name)
-        """
+        return "solid \(options.name)\n\(body)endsolid \(options.name)"
     }
 
     /// A closure that maps a Euclid material to an STL facet color.
@@ -128,20 +134,18 @@ public extension Mesh {
         try checkCancellation(isCancelled)
         let triangles = triangulate(isCancelled: isCancelled).polygons
         try checkCancellation(isCancelled)
-        guard let count = UInt32(exactly: triangles.count),
-              triangles.count <= (Int.max - headerSize - 4) / triangleSize
-        else { throw IOError("Too many triangles for binary STL") }
-        let bufferSize = headerSize + 4 + triangles.count * triangleSize
-        let buffer = Buffer(capacity: bufferSize)
-        options.header.copyBytes(to: buffer.buffer, count: min(options.header.count, 80))
-        buffer.count = headerSize
-        buffer.append(count)
-        for triangle in triangles {
+        guard UInt32(exactly: triangles.count) != nil else { throw IOError("Too many triangles for binary STL") }
+        let facets = try triangles.map { triangle in
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            buffer.append(triangle, options: options)
+            return triangle.facet(
+                zeroNormal: options.zeroNormals,
+                attribute: options.colorLookup(triangle.material)?.stlAttribute ?? 0
+            )
         }
+        let header = try STL.Header(options.header.prefix(80).map(Byte.init(bitPattern:)))
+        let bytes = STL(header: header, facets: facets).binary
         try checkCancellation(isCancelled)
-        return Data(buffer)
+        return bytes.withUnsafeBytes { Data($0) }
     }
 
     /// Return STL data for the mesh.
@@ -161,47 +165,46 @@ public extension Mesh {
 }
 
 private extension Polygon {
-    func stlString(options: STLTextOptions) -> String {
-        """
-        facet normal \((options.zeroNormals ? .zero : plane.normal).stlString)
-        \(options.indent)outer loop
-        \(vertices.map {
-            "\(options.indent)\(options.indent)vertex \($0.position.stlString)"
-        }.joined(separator: "\n"))
-        \(options.indent)endloop
-        endfacet
-        """
-    }
-}
-
-private extension Vector {
-    var stlString: String {
-        "\(x.compactString) \(y.compactString) \(z.compactString)"
-    }
-}
-
-private extension Buffer {
-    func append(_ vector: Vector) {
-        append(Float(vector.x))
-        append(Float(vector.y))
-        append(Float(vector.z))
-    }
-
-    func append(_ color: Color) {
-        let red = UInt16(round(color.red.clamped(to: 0 ... 1) * 31))
-        let green = UInt16(round(color.green.clamped(to: 0 ... 1) * 31))
-        let blue = UInt16(round(color.blue.clamped(to: 0 ... 1) * 31))
-        append(0x8000 | red << 10 | green << 5 | blue)
-    }
-
-    func append(_ polygon: Polygon, options: STLBinaryOptions) {
-        append(options.zeroNormals ? .zero : polygon.plane.normal)
-        polygon.vertices.forEach { append($0.position) }
-        if let color = options.colorLookup(polygon.material) {
-            append(color)
-        } else {
-            count += 2
+    func facet(zeroNormal: Bool, attribute: UInt16) -> STL.Facet {
+        let normal = zeroNormal ? .zero : plane.normal
+        func point(_ index: Int) -> Point::Point<3, Double> {
+            let position = vertices[index].position
+            return Point::Point(x: position.x, y: position.y, z: position.z)
         }
+        return STL.Facet(
+            normal: Vector::Vector(x: normal.x, y: normal.y, z: normal.z),
+            point(0),
+            point(1),
+            point(2),
+            attribute: attribute
+        )
+    }
+}
+
+extension Color {
+    fileprivate var stlAttribute: UInt16 {
+        let red = UInt16(round(red.clamped(to: 0...1) * 31))
+        let green = UInt16(round(green.clamped(to: 0...1) * 31))
+        let blue = UInt16(round(blue.clamped(to: 0...1) * 31))
+        return 0x8000 | red << 10 | green << 5 | blue
+    }
+
+    fileprivate init?(solidViewAttribute color: UInt16) {
+        guard color & 0x8000 != 0 else { return nil }
+        self.init(
+            red: Double(color >> 10 & 31) / 31,
+            green: Double(color >> 5 & 31) / 31,
+            blue: Double(color & 31) / 31
+        )
+    }
+
+    fileprivate init?(materialiseMagicsAttribute color: UInt16) {
+        guard color & 0x8000 == 0 else { return nil }
+        self.init(
+            red: Double(color & 31) / 31,
+            green: Double(color >> 5 & 31) / 31,
+            blue: Double(color >> 10 & 31) / 31
+        )
     }
 }
 
@@ -265,11 +268,19 @@ public extension Mesh {
         options: ImportOptions = .init(),
         isCancelled: CancellationHandler
     ) throws {
+        var cancellationCountdown = cancellationCheckInterval
         try checkCancellation(isCancelled)
-        var lines = StringLines(stlString)
-        guard let mesh = try lines.readSolids(isCancelled: isCancelled) else {
-            return nil
+        guard
+            let solids = try readModel({
+                try STL.solids(text: stlString.formatBytes(), isCancelled: isCancelled)
+            })
+        else { return nil }
+        var triangles = [Polygon]()
+        for facet in solids.lazy.flatMap(\.facets) {
+            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
+            if let triangle = Polygon(facet.corners) { triangles.append(triangle) }
         }
+        let mesh = Mesh(triangles)
         self = (options.repairWinding ?? true) ? mesh.withConsistentWinding(isCancelled: isCancelled) : mesh
         try checkCancellation(isCancelled)
     }
@@ -309,46 +320,32 @@ public extension Mesh {
     ) throws {
         var cancellationCountdown = cancellationCheckInterval
         try checkCancellation(isCancelled)
-        // A binary header can also start with "solid". Check the record layout first.
-        var offset = headerSize
-        let payloadSize = stlData.count - headerSize - 4
-        guard payloadSize >= 0, payloadSize.isMultiple(of: triangleSize),
-              let count = Int(exactly: stlData.withUnsafeBytes { $0.readUInt32(at: &offset) }),
-              count == payloadSize / triangleSize
-        else {
+        let bytes = stlData.withUnsafeBytes { $0.map(Byte.init(bitPattern:)) }
+        if STL.isText(bytes) {
             guard let string = String(data: stlData, encoding: .utf8) else { return nil }
             try self.init(stlString: string, options: options, isCancelled: isCancelled)
             return
         }
+        guard let document = try readModel({ try STL(binary: bytes, isCancelled: isCancelled) }) else { return nil }
+        let header = Data(document.header.bytes.lazy.map(\.bitPattern))
         var baseColor: Color?
-        let colorPrefix = "COLOR=".data(using: .utf8)!
-        if let range = stlData.prefix(headerSize).range(of: colorPrefix),
-           range.upperBound <= stlData.startIndex + headerSize - 4
-        {
-            baseColor = Color(
-                red: Double(stlData[range.upperBound]) / 255,
-                green: Double(stlData[range.upperBound + 1]) / 255,
-                blue: Double(stlData[range.upperBound + 2]) / 255,
-                alpha: Double(stlData[range.upperBound + 3]) / 255
-            )
+        if let range = header.range(of: Data("COLOR=".utf8)), range.upperBound <= header.count - 4 {
+            baseColor = Color(header[range.upperBound...].prefix(4).map { Double($0) / 255 })
         }
         let materialLookup = materialLookup ?? { $0 }
-        let triangles = try stlData.withUnsafeBytes { buffer -> [Polygon]? in
-            var triangles = [Polygon]()
-            for _ in 0 ..< count {
-                try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-                let normal = buffer.readVector(at: &offset)
-                let vertices = (0 ..< 3).map { _ in buffer.readVector(at: &offset) }
-                guard normal.isFinite, vertices.allSatisfy(\.isFinite) else { return nil }
-                let color = baseColor.map { buffer.readMaterialiseMagicsColor(at: &offset) ?? $0 } ??
-                    buffer.readSolidViewColor(at: &offset)
-                if let triangle = Polygon(vertices, material: materialLookup(color)) {
-                    triangles.append(triangle)
-                }
+        var triangles = [Polygon]()
+        triangles.reserveCapacity(document.facets.count)
+        for facet in document.facets {
+            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
+            let vertices = facet.corners
+            guard facet.normal.x.isFinite, facet.normal.y.isFinite, facet.normal.z.isFinite,
+                vertices.allSatisfy(\.isFinite)
+            else { return nil }
+            let color = baseColor.map { Color(materialiseMagicsAttribute: facet.attribute) ?? $0 } ?? Color(solidViewAttribute: facet.attribute)
+            if let triangle = Polygon(vertices, material: materialLookup(color)) {
+                triangles.append(triangle)
             }
-            return triangles
         }
-        guard let triangles else { return nil }
         var mesh = Mesh(triangles)
         if options.repairWinding ?? true {
             mesh = mesh.withConsistentWinding(isCancelled: isCancelled)
@@ -358,104 +355,8 @@ public extension Mesh {
     }
 }
 
-private extension StringLines {
-    mutating func readSolids(isCancelled: CancellationHandler) throws -> Mesh? {
-        var countdown = cancellationCheckInterval
-        func vector(_ values: ArraySlice<Substring>) -> Vector? {
-            guard values.count == 3 else { return nil }
-            let xyz = values.compactMap { Double($0) }
-            guard xyz.count == 3, xyz.allSatisfy(\.isFinite) else { return nil }
-            return Vector(xyz)
-        }
-        var triangles = [Polygon]()
-        var insideSolid = false
-        var sawSolid = false
-        var vertices = [Vector]()
-        while let line = popFirst() {
-            try checkCancellation(isCancelled, countdown: &countdown)
-            let words = line.split(whereSeparator: \.isWhitespace)
-            guard let command = words.first?.lowercased() else { continue }
-            if !insideSolid {
-                guard command == "solid" else { return nil }
-                insideSolid = true
-                sawSolid = true
-                continue
-            }
-            if command == "endsolid" {
-                insideSolid = false
-                continue
-            }
-            guard command == "facet", words.count == 5, words[1].lowercased() == "normal",
-                  vector(words.dropFirst(2)) != nil,
-                  try readSTLWords(isCancelled: isCancelled) == ["outer", "loop"]
-            else { return nil }
-            vertices.removeAll(keepingCapacity: true)
-            for _ in 0 ..< 3 {
-                let vertex = try readSTLWords(isCancelled: isCancelled)
-                guard vertex.first == "vertex", let point = vector(vertex.dropFirst()) else { return nil }
-                vertices.append(point)
-            }
-            guard try readSTLWords(isCancelled: isCancelled) == ["endloop"],
-                  try readSTLWords(isCancelled: isCancelled) == ["endfacet"]
-            else { return nil }
-            if let triangle = Polygon(vertices) { triangles.append(triangle) }
-        }
-        return sawSolid && !insideSolid ? Mesh(triangles) : nil
-    }
-
-    mutating func readSTLWords(isCancelled: CancellationHandler) throws -> [Substring] {
-        while let line = popFirst() {
-            let words = line.lowercased().split(whereSeparator: \.isWhitespace)
-            if !words.isEmpty { return words }
-            try checkCancellation(isCancelled)
-        }
-        return []
-    }
-}
-
-private extension UnsafeRawBufferPointer {
-    func readUInt16(at offset: inout Int) -> UInt16 {
-        defer { offset += 2 }
-        return UInt16(littleEndian: loadUnaligned(fromByteOffset: offset, as: UInt16.self))
-    }
-
-    func readUInt32(at offset: inout Int) -> UInt32 {
-        defer { offset += 4 }
-        return UInt32(littleEndian: loadUnaligned(fromByteOffset: offset, as: UInt32.self))
-    }
-
-    func readFloat(at offset: inout Int) -> Float {
-        defer { offset += 4 }
-        return Float(bitPattern: UInt32(littleEndian: loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
-    }
-
-    func readVector(at offset: inout Int) -> Vector {
-        .init(
-            Double(readFloat(at: &offset)),
-            Double(readFloat(at: &offset)),
-            Double(readFloat(at: &offset))
-        )
-    }
-
-    func readSolidViewColor(at offset: inout Int) -> Color? {
-        let color = readUInt16(at: &offset)
-        guard color & 0x8000 > 0 else {
-            return nil
-        }
-        let blue = Double(color & 31) / 31
-        let green = Double((color & (31 << 5)) >> 5) / 31
-        let red = Double((color & (31 << 10)) >> 10) / 31
-        return .init(red: red, green: green, blue: blue)
-    }
-
-    func readMaterialiseMagicsColor(at offset: inout Int) -> Color? {
-        let color = readUInt16(at: &offset)
-        guard color & 0x8000 == 0 else {
-            return nil
-        }
-        let red = Double(color & 31) / 31
-        let green = Double((color & (31 << 5)) >> 5) / 31
-        let blue = Double((color & (31 << 10)) >> 10) / 31
-        return .init(red: red, green: green, blue: blue)
+extension `3DSystems`.STL.Facet {
+    fileprivate var corners: [Vector] {
+        [first, second, third].map { Vector($0.x, $0.y, $0.z) }
     }
 }

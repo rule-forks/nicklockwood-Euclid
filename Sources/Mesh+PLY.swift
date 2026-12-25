@@ -7,6 +7,7 @@
 //
 
 import Foundation
+internal import Stanford_PLY
 
 // MARK: Export
 
@@ -37,56 +38,63 @@ public extension Mesh {
         let colorLookup = colorLookup ?? defaultColorMapping
         let triangles = triangulate(isCancelled: isCancelled).polygons
         try checkCancellation(isCancelled)
-        var output = """
-        ply
-        format ascii 1.0
-        comment RGB values are sRGB; alpha is linear
-        element vertex \(triangles.count * 3)
-        property double x
-        property double y
-        property double z
-        property double nx
-        property double ny
-        property double nz
-        property double s
-        property double t
-        property uchar red
-        property uchar green
-        property uchar blue
-        property uchar alpha
-        element face \(triangles.count)
-        property list uchar int vertex_indices
-        end_header
-
-        """
-        func byte(_ value: Double) -> Int {
-            Int((value.clamped(to: 0 ... 1) * 255).rounded())
+        func byte(_ value: Double) -> UInt8 {
+            UInt8((value.clamped(to: 0...1) * 255).rounded())
         }
+        func names(_ words: [String]) -> [Stanford.PLY.Name] { words.compactMap(Stanford.PLY.Name.init) }
+        let count = triangles.count * 3
+        var numbers = [[Double]](repeating: [], count: 8)
+        var bytes = [[UInt8]](repeating: [], count: 4)
+        for index in numbers.indices { numbers[index].reserveCapacity(count) }
+        for index in bytes.indices { bytes[index].reserveCapacity(count) }
         for triangle in triangles {
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            let tint = colorLookup(triangle.material) ?? .white
+            let tint = (colorLookup(triangle.material) ?? .white).toLinear()
             for vertex in triangle.vertices {
-                let color = (vertex.color.toLinear() * tint.toLinear()).toSRGB()
+                let color = (vertex.color.toLinear() * tint).toSRGB()
                 let p = vertex.position, n = vertex.normal, uv = vertex.texcoord
-                output += """
-                \(p.plyString) \(n.plyString) \(uv.x.compactString) \(uv.y.compactString) \
-                \(byte(color.red)) \(byte(color.green)) \(byte(color.blue)) \(byte(color.alpha))
-
-                """
+                numbers[0].append(p.x)
+                numbers[1].append(p.y)
+                numbers[2].append(p.z)
+                numbers[3].append(n.x)
+                numbers[4].append(n.y)
+                numbers[5].append(n.z)
+                numbers[6].append(uv.x)
+                numbers[7].append(uv.y)
+                bytes[0].append(byte(color.red))
+                bytes[1].append(byte(color.green))
+                bytes[2].append(byte(color.blue))
+                bytes[3].append(byte(color.alpha))
             }
         }
-        for index in triangles.indices {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            output += "3 \(index * 3) \(index * 3 + 1) \(index * 3 + 2)\n"
+        let text = try readingModel {
+            let vertex = try Stanford.PLY.Element(
+                .vertex,
+                count: Cardinal(UInt(count)),
+                properties: zip(names(["x", "y", "z", "nx", "ny", "nz", "s", "t"]), numbers).map {
+                    Stanford.PLY.Property($0, .scalar(.double($1)))
+                }
+                    + zip(names(["red", "green", "blue", "alpha"]), bytes).map {
+                        Stanford.PLY.Property($0, .scalar(.uchar($1)))
+                    }
+            )
+            let corners = try Stanford.PLY.Lists(
+                lengths: .uchar(Array(repeating: 3, count: triangles.count)),
+                values: .int(Array(0..<Int32(count)))
+            )
+            let face = try Stanford.PLY.Element(
+                .face,
+                count: Cardinal(UInt(triangles.count)),
+                properties: [Stanford.PLY.Property(.vertexIndices, .list(corners))]
+            )
+            return try Stanford.PLY(
+                encoding: .ascii,
+                comments: [Stanford.PLY.Line("RGB values are sRGB; alpha is linear")].compactMap { $0 },
+                elements: [vertex, face]
+            ).serialize(isCancelled: isCancelled, double: \.compactString)
         }
         try checkCancellation(isCancelled)
-        return output
-    }
-}
-
-private extension Vector {
-    var plyString: String {
-        "\(x.compactString) \(y.compactString) \(z.compactString)"
+        return String(formatBytes: text[...])
     }
 }
 
@@ -113,173 +121,87 @@ public extension Mesh {
         isCancelled: CancellationHandler
     ) throws {
         try checkCancellation(isCancelled)
-        var lines = StringLines(plyString)
-        guard var mesh = try lines.readPLY(byteCount: plyString.utf8.count, isCancelled: isCancelled) else {
-            return nil
+        let document = try readModel {
+            try Stanford.PLY.parse(plyString.formatBytes(), isCancelled: isCancelled)
         }
+        guard var mesh = try document?.mesh(isCancelled: isCancelled) else { return nil }
         if options.repairWinding == true { mesh = mesh.withConsistentWinding(isCancelled: isCancelled) }
         try checkCancellation(isCancelled)
         self = mesh
     }
 }
 
-private struct PLYProperty {
-    var name: String
-    var type: String
-    var list: Bool
-}
-
-private struct PLYElement {
-    var name: String
-    var count: Int
-    var properties: [PLYProperty]
-}
-
-private extension StringLines {
-    mutating func readPLY(byteCount: Int, isCancelled: CancellationHandler) throws -> Mesh? {
+extension Stanford.PLY {
+    fileprivate func mesh(isCancelled: CancellationHandler) throws -> Mesh? {
         var cancellationCountdown = cancellationCheckInterval
-        guard popFirst()?.trimmingCharacters(in: .whitespaces) == "ply" else { return nil }
-        var elements = [PLYElement]()
-        var ascii = false
-        var endHeader = false
-        while let line = popFirst() {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            if line.trimmingCharacters(in: .whitespaces) == "end_header" {
-                endHeader = true
-                break
-            }
-            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard let command = parts.first else { continue }
-            switch command {
-            case "format": ascii = parts == ["format", "ascii", "1.0"]
-            case "element":
-                guard parts.count == 3,
-                      let count = Int(parts[2]),
-                      count >= 0,
-                      count <= byteCount
-                else { return nil }
-                elements.append(PLYElement(name: parts[1], count: count, properties: []))
-            case "property":
-                guard !elements.isEmpty else { return nil }
-                if parts.count == 3 {
-                    elements[elements.count - 1].properties.append(PLYProperty(
-                        name: parts[2],
-                        type: parts[1],
-                        list: false
-                    ))
-                } else if parts.count == 5, parts[1] == "list" {
-                    elements[elements.count - 1].properties.append(PLYProperty(
-                        name: parts[4],
-                        type: parts[3],
-                        list: true
-                    ))
-                } else { return nil }
-            default: break
-            }
-        }
-        guard ascii, endHeader else { return nil }
-        var tokens = ArraySlice<Substring>()
-        func readNumber() throws -> Double? {
-            while tokens.isEmpty {
-                try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-                guard let line = popFirst() else { return nil }
-                tokens = ArraySlice(line.split(whereSeparator: \.isWhitespace))
-            }
-            return tokens.readNumber()
-        }
-        var vertexCount = 0
-        for element in elements where element.name == "vertex" {
-            guard element.count <= byteCount - vertexCount else { return nil }
-            vertexCount += element.count
-        }
+        guard encoding == .ascii else { return nil }
         var vertices = [Vertex]()
-        vertices.reserveCapacity(min(vertexCount, 4096))
-        var faces = [[Int]]()
+        for element in elements where element.name == .vertex {
+            guard let read = try element.vertices(isCancelled: isCancelled) else { return nil }
+            vertices += read
+        }
         var polygons = [Polygon]()
-        func appendFace(_ indices: [Int]) -> Bool {
-            guard indices.allSatisfy(vertices.indices.contains) else { return false }
-            polygons += [Polygon](indices.map { vertices[$0] }, material: nil, isCancelled: isCancelled)
-            return true
-        }
-        let fields = ["x", "y", "z", "nx", "ny", "nz", "u", "v", "s", "t", "red", "green", "blue", "alpha"]
-        for element in elements {
-            let names = Set(element.properties.filter { !$0.list }.map(\.name))
-            let slots = element.properties.map { property -> Int? in
-                guard !property.list else { return nil }
-                var name = property.name
-                if name.hasPrefix("diffuse_") {
-                    name = String(name.dropFirst(8))
-                    if names.contains(name) { return nil }
-                }
-                return fields.firstIndex(of: name)
-            }
-            let hasS = names.contains("s"), hasT = names.contains("t")
-            let hasPosition = [0, 1, 2].allSatisfy { slots.contains($0) }
-            var values = [Double](repeating: 0, count: fields.count)
-            for i in 10 ..< 14 {
-                values[i] = 1
-            }
-            for _ in 0 ..< element.count {
-                try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-                for (propertyIndex, property) in element.properties.enumerated() {
-                    if property.list {
-                        guard let count = try readNumber().flatMap(Int.init(exactly:)), count >= 0,
-                              count <= byteCount else { return nil }
-                        let isFace = element.name == "face" && ["vertex_indices", "vertex_index"]
-                            .contains(property.name)
-                        var indices = [Int]()
-                        if isFace { indices.reserveCapacity(min(count, 4096)) }
-                        for _ in 0 ..< count {
-                            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-                            guard let value = try readNumber() else { return nil }
-                            if isFace {
-                                guard let index = Int(exactly: value) else { return nil }
-                                indices.append(index)
-                            }
-                        }
-                        if !indices.isEmpty {
-                            if vertices.count == vertexCount {
-                                guard appendFace(indices) else { return nil }
-                            } else { faces.append(indices) }
-                        }
-                    } else {
-                        guard var value = try readNumber() else { return nil }
-                        if let slot = slots[propertyIndex] {
-                            if slot >= 10, ["uchar", "uint8"].contains(property.type) { value /= 255 }
-                            values[slot] = value
-                        }
-                    }
-                }
-                if element.name == "vertex" {
-                    guard hasPosition else { return nil }
-                    vertices.append(Vertex(
-                        Vector(values[0], values[1], values[2]),
-                        normal: Vector(values[3], values[4], values[5]),
-                        texcoord: Vector(values[hasS ? 8 : 6], values[hasT ? 9 : 7]),
-                        color: Color(red: values[10], green: values[11], blue: values[12], alpha: values[13])
-                    ))
-                }
-            }
-            if vertices.count == vertexCount, !faces.isEmpty {
-                for face in faces {
+        for element in elements where element.name == .face {
+            for property in element.properties where [.vertexIndices, .vertexIndex].contains(property.name) {
+                guard case .list(let lists) = property.column else { continue }
+                guard let corners = lists.values.ordinals else { return nil }
+                for range in lists.ranges where !range.isEmpty {
                     try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-                    guard appendFace(face) else { return nil }
+                    let indices = corners[range].map { Int(bitPattern: $0) }
+                    guard indices.allSatisfy(vertices.indices.contains) else { return nil }
+                    polygons += [Polygon](indices.map { vertices[$0] }, material: nil, isCancelled: isCancelled)
                 }
-                faces.removeAll()
             }
         }
-        while tokens.isEmpty, let line = popFirst() {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            tokens = ArraySlice(line.split(whereSeparator: \.isWhitespace))
-        }
-        guard !polygons.isEmpty, tokens.isEmpty else { return nil }
-        return Mesh(polygons)
+        return polygons.isEmpty ? nil : Mesh(polygons)
     }
 }
 
-private extension ArraySlice<Substring> {
-    mutating func readNumber() -> Double? {
-        guard let token = popFirst(), let value = Double(token), value.isFinite else { return nil }
-        return value
+extension Stanford.PLY.Element {
+    fileprivate func numbers(_ name: String, isColor: Bool = false) -> [Double]? {
+        for name in isColor ? [name, "diffuse_" + name] : [name] {
+            guard let values = properties.last(where: { $0.name.text == name && $0.column.values != nil })?.column.values
+            else { continue }
+            let numbers: [Double] = values.converted()
+            return isColor && values.scalar == .uchar ? numbers.map { $0 / 255 } : numbers
+        }
+        return nil
+    }
+
+    fileprivate func vertices(isCancelled: CancellationHandler) throws -> [Vertex]? {
+        var cancellationCountdown = cancellationCheckInterval
+        let count = Int(bitPattern: count)
+        guard count > 0 else { return [] }
+        guard let x = numbers("x"), let y = numbers("y"), let z = numbers("z") else { return nil }
+        let normal = ["nx", "ny", "nz"].map { numbers($0) }
+        let texcoord = [numbers("s") ?? numbers("u"), numbers("t") ?? numbers("v")]
+        let color = ["red", "green", "blue", "alpha"].map { numbers($0, isColor: true) }
+        guard ([x, y, z] + (normal + texcoord + color).compactMap { $0 }).allSatisfy({ $0.allSatisfy(\.isFinite) })
+        else { return nil }
+        var vertices = [Vertex]()
+        vertices.reserveCapacity(count)
+        for i in 0..<count {
+            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
+            vertices.append(
+                Vertex(
+                    Vector(x[i], y[i], z[i]),
+                    normal: Vector(normal[0]?[i] ?? 0, normal[1]?[i] ?? 0, normal[2]?[i] ?? 0),
+                    texcoord: Vector(texcoord[0]?[i] ?? 0, texcoord[1]?[i] ?? 0),
+                    color: Color(
+                        red: color[0]?[i] ?? 1,
+                        green: color[1]?[i] ?? 1,
+                        blue: color[2]?[i] ?? 1,
+                        alpha: color[3]?[i] ?? 1
+                    )
+                )
+            )
+        }
+        return vertices
+    }
+}
+
+extension Stanford.PLY.Property.Column {
+    fileprivate var values: Stanford.PLY.Values? {
+        if case .scalar(let values) = self { values } else { nil }
     }
 }

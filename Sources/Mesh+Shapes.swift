@@ -1947,6 +1947,30 @@ private extension Mesh {
                 return edge.intersects(p0) && edge.intersects(p1)
             })
         }
+        func holeEdges(in edges: [(start: Vector, end: Vector)]) -> [Bool] {
+            var next = [Vector: [Int]]()
+            for (index, edge) in edges.enumerated().reversed() { next[edge.start, default: []].append(index) }
+            var rings = [(edges: [Int], area: Vector)]()
+            var used = Set<Int>()
+            for start in edges.indices where !used.contains(start) {
+                var ring = [Int]()
+                var current: Int? = start
+                while let index = current, used.insert(index).inserted {
+                    ring.append(index)
+                    while let last = next[edges[index].end]?.last, used.contains(last) {
+                        next[edges[index].end]?.removeLast()
+                    }
+                    current = next[edges[index].end]?.last
+                }
+                rings.append((ring, ring.map { edges[$0].start }.vectorArea))
+            }
+            let largest = rings.max { $0.area.lengthSquared < $1.area.lengthSquared }?.area ?? .zero
+            var result = [Bool](repeating: false, count: edges.count)
+            for ring in rings where ring.area.dot(largest) < 0 {
+                for index in ring.edges { result[index] = true }
+            }
+            return result
+        }
         let firstFacePolygons = first.map {
             $0.fillPolygons(material: material, isCancelled: isCancelled)
         } ?? []
@@ -2056,6 +2080,7 @@ private extension Mesh {
                     sourceEdgeIndex(at: v0.position, v1.position, in: $0)
                 }
             }
+            let isHoleEdge = holeEdges(in: boundaryEdgeVertices.map { ($0.position, $1.position) })
             func transformedVertex(_ vertex: Vertex, by transform: (Vector) -> Vector) -> Vertex {
                 let position = transform(vertex.position)
                 let normal = vertex.normal == .zero ? .zero :
@@ -2210,7 +2235,7 @@ private extension Mesh {
                     sharpenLoftNormals(&vertices, startNormal: startNormal, endNormal: endNormal)
                     var polygons = sidePolygons(
                         vertices,
-                        inverted: direction.dot(shape0.faceNormal) < 0,
+                        inverted: (direction.dot(shape0.faceNormal) < 0) != isHoleEdge[edgeIndex],
                         collapsing: i == collapsedSection || i - 1 == collapsedSection
                     )
                     if isFlatJoin {

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+internal import Wavefront_OBJ
 
 // MARK: Export
 
@@ -54,61 +55,62 @@ public extension Mesh {
             }
         }
 
-        func vertexIndexString(_ vertex: OBJVertex) -> String {
-            if hasTexcoords {
-                if hasVertexNormals {
-                    return "\(vertex.0)/\(vertex.texcoord)/\(vertex.normal)"
-                }
-                return "\(vertex.vertex)/\(vertex.texcoord)"
-            } else if hasVertexNormals {
-                return "\(vertex.vertex)//\(vertex.normal)"
+        func lines(_ statements: [Wavefront.OBJ.Statement]) throws -> String {
+            var text = ""
+            for statement in statements {
+                try checkCancellation(isCancelled, countdown: &cancellationCountdown)
+                if !text.isEmpty { text += "\n" }
+                text += statement.line(number: \.compactString)
             }
-            return "\(vertex.vertex)"
+            return text
         }
-
-        func vertexString(_ vertex: Vertex) -> String {
-            "v \(vertex.position.objString)\(hasVertexColors ? " \(vertex.color.objString)" : "")"
+        func index<Element>(_ number: Int) -> Index<Element> {
+            Index(_unchecked: Ordinal(UInt(number - 1)))
         }
-
-        func textcoordString(_ vector: Vector) -> String {
-            vector.z == 0 ? "vt \(vector.x.compactString) \(vector.y.compactString)" : "vt \(vector.objString)"
-        }
-
-        let vertexStrings = try vertices.map {
+        let faces = try indices.map { corners in
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            return vertexString($0)
+            let corners = corners.map { corner in
+                Wavefront.OBJ.Corner(
+                    vertex: index(corner.vertex),
+                    texture: hasTexcoords ? index(corner.texcoord) : nil,
+                    normal: hasVertexNormals ? index(corner.normal) : nil
+                )
+            }
+            return try Wavefront.OBJ.Statement.face(Wavefront.OBJ.Face(Polygon::Polygon(vertices: corners)))
         }
-        let texcoordStrings = try hasTexcoords ? texcoords.map {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            return textcoordString($0)
-        } : nil
-        let normalStrings = try hasVertexNormals ? normals.map {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            return "vn \($0.objString)"
-        } : nil
-        let indexStrings = try indices.map {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            return "f \($0.map(vertexIndexString).joined(separator: " "))"
-        }
+        let sections = try [
+            lines(
+                vertices.map { vertex in
+                    let p = vertex.position
+                    let color = vertex.color
+                    return .vertex(
+                        Wavefront.OBJ.Vertex(
+                            x: p.x,
+                            y: p.y,
+                            z: p.z,
+                            weight: nil,
+                            color: hasVertexColors
+                                ? Wavefront.OBJ.Vertex.Color(red: color.red, green: color.green, blue: color.blue) : nil
+                        )
+                    )
+                }
+            ),
+            hasTexcoords
+                ? lines(
+                    texcoords.map {
+                        .texture(Wavefront.OBJ.Texture(u: $0.x, v: $0.y, w: $0.z))
+                    }
+                ) : nil,
+            hasVertexNormals
+                ? lines(
+                    normals.map {
+                        .normal(Wavefront.OBJ.Normal(i: $0.x, j: $0.y, k: $0.z))
+                    }
+                ) : nil,
+            lines(faces),
+        ]
         try checkCancellation(isCancelled)
-        return [
-            vertexStrings.joined(separator: "\n"),
-            texcoordStrings?.joined(separator: "\n"),
-            normalStrings?.joined(separator: "\n"),
-            indexStrings.joined(separator: "\n"),
-        ].compactMap { $0 }.joined(separator: "\n\n")
-    }
-}
-
-private extension Color {
-    var objString: String {
-        "\(red.compactString) \(green.compactString) \(blue.compactString)"
-    }
-}
-
-private extension Vector {
-    var objString: String {
-        "\(x.compactString) \(y.compactString) \(z.compactString)"
+        return sections.compactMap { $0 }.joined(separator: "\n\n")
     }
 }
 
@@ -133,136 +135,55 @@ public extension Mesh {
     init?(objString: String, options: ImportOptions = .init(), isCancelled: CancellationHandler) throws {
         var cancellationCountdown = cancellationCheckInterval
         try checkCancellation(isCancelled)
+        let text = String(formatBytes: objString.formatBytes(lowercasingKeywords: true)[...])
+        guard
+            let file = try readModel({
+                try Wavefront.OBJ.File(
+                    parsing: text,
+                    isCancelled: isCancelled,
+                    skipping: { error in
+                        switch error.reason {
+                        case .number, .argumentCount, .cancelled, .unwritable: false
+                        case .corner, .index, .cornerCount, .mixedCorners, .smoothing, .name: true
+                        }
+                    }
+                )
+            })
+        else { return nil }
         var vertices = [Vertex]()
         var normals = [Vector]()
         var texcoords = [Vector]()
-        var faces = [[OBJVertex]]()
-
-        var lines = StringLines(objString)
-        while let command = try lines.readCommand(isCancelled: isCancelled) {
+        var faces = [Polygon::Polygon<Wavefront.OBJ.Corner>]()
+        for statement in file.statements {
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            switch command {
-            case .invalid:
-                return nil
+            switch statement {
             case let .vertex(vertex):
-                vertices.append(vertex)
-            case let .normal(normal):
-                normals.append(normal)
-            case let .texcoord(texcoord):
-                texcoords.append(texcoord)
-            case let .face(indices):
-                // Relative indices count backwards from the declarations preceding this face.
-                func absolute(_ index: Int, count: Int) -> Int {
-                    index < 0 ? count + index + 1 : index
+                let color = vertex.color.map { color in
+                    vertex.weight.map { Color(red: $0, green: color.red, blue: color.green, alpha: color.blue) } ?? Color(red: color.red, green: color.green, blue: color.blue)
                 }
-                faces.append(indices.map {
-                    (
-                        absolute($0.vertex, count: vertices.count),
-                        absolute($0.texcoord, count: texcoords.count),
-                        absolute($0.normal, count: normals.count)
-                    )
-                })
+                vertices.append(Vertex(Vector(vertex.x, vertex.y, vertex.z), color: color))
+
+            case .texture(let texture): texcoords.append(Vector(texture.u, texture.v, texture.w))
+            case .normal(let normal): normals.append(Vector(normal.i, normal.j, normal.k))
+            case .face(let face): faces.append(face.corners)
+            default: break
             }
         }
-
-        func lookup<T>(_ index: Int, in vectors: [T]) -> T? {
-            index > 0 && index <= vectors.count ? vectors[index - 1] : nil
-        }
-
-        func lookup(_ index: OBJVertex) -> Vertex? {
-            guard var vertex = lookup(index.vertex, in: vertices) else {
-                return nil
-            }
-            lookup(index.texcoord, in: texcoords).map { vertex.texcoord = $0 }
-            lookup(index.normal, in: normals).map { vertex.normal = $0 }
-            return vertex
-        }
-
-        var mesh = try Mesh(faces.flatMap {
+        let polygons = try faces.flatMap { face in
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            let vertices = $0.compactMap(lookup)
-            guard vertices.count == $0.count else { return [Polygon]() }
-            return [Polygon](vertices, material: nil, isCancelled: isCancelled)
-        })
+            let corners = face.vertices.map { corner in
+                var vertex = vertices[Int(bitPattern: corner.vertex)]
+                if let texture = corner.texture { vertex.texcoord = texcoords[Int(bitPattern: texture)] }
+                if let normal = corner.normal { vertex.normal = normals[Int(bitPattern: normal)] }
+                return vertex
+            }
+            return [Polygon](corners, material: nil, isCancelled: isCancelled)
+        }
+        var mesh = Mesh(polygons)
         if options.repairWinding ?? false {
             mesh = mesh.withConsistentWinding(isCancelled: isCancelled)
         }
         try checkCancellation(isCancelled)
         self = mesh
-    }
-}
-
-private enum OBJCommand {
-    case invalid
-    case vertex(Vertex)
-    case normal(Vector)
-    case texcoord(Vector)
-    case face([OBJVertex])
-}
-
-private extension StringLines {
-    mutating func skipBlankLinesAndComments(isCancelled: CancellationHandler) throws {
-        var cancellationCountdown = cancellationCheckInterval
-        while let line = first?.trimmingCharacters(in: .whitespaces),
-              line.isEmpty || line.hasPrefix("#")
-        {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            removeFirst()
-        }
-    }
-
-    mutating func readCommand(isCancelled: CancellationHandler) throws -> OBJCommand? {
-        var cancellationCountdown = cancellationCheckInterval
-        while true {
-            try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            try skipBlankLinesAndComments(isCancelled: isCancelled)
-            guard let line = popFirst() else { return nil }
-
-            var parts = ArraySlice(
-                line.prefix { $0 != "#" }.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-            )
-
-            func readIndex() -> OBJVertex? {
-                guard let part = parts.popFirst() else {
-                    return nil
-                }
-                let indexParts = part.components(separatedBy: "/")
-                func index(at position: Int) -> Int {
-                    indexParts.indices.contains(position) ? Int(indexParts[position]) ?? 0 : 0
-                }
-                return (index(at: 0), index(at: 1), index(at: 2))
-            }
-
-            func readFace() throws -> [OBJVertex] {
-                var indices = [OBJVertex]()
-                while let index = readIndex() {
-                    try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-                    indices.append(index)
-                }
-                return indices
-            }
-
-            switch parts.popFirst()?.lowercased() {
-            case let command? where ["v", "vn", "vt"].contains(command):
-                let values = parts.compactMap(Double.init)
-                guard values.count == parts.count, values.allSatisfy(\.isFinite) else { return .invalid }
-                if command == "vt" {
-                    guard (1 ... 3).contains(values.count) else { return .invalid }
-                    return .texcoord(Vector(values))
-                }
-                if command == "vn" {
-                    guard values.count == 3 else { return .invalid }
-                    return .normal(Vector(values))
-                }
-                guard [3, 4, 6, 7].contains(values.count) else { return .invalid }
-                // A fourth component is the vertex weight. Six or seven components include RGB or RGBA.
-                let color = (6 ... 7).contains(values.count) ? Color(values.dropFirst(3)) : nil
-                return .vertex(Vertex(Vector(values), color: color))
-            case "f":
-                return try .face(readFace())
-            default:
-                continue
-            }
-        }
     }
 }

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+internal import Geomview_OFF
 
 // MARK: Export
 
@@ -113,48 +114,41 @@ public extension Mesh {
             }
         }
         let hasFaceColors = colors.contains { $0 != nil }
-        let vertexStrings = try vertices.map {
+        var prefixes = Set<Geomview.OFF.Prefix>()
+        if options.textureCoordinates { prefixes.insert(.texture) }
+        if options.vertexColors { prefixes.insert(.color) }
+        if options.vertexNormals { prefixes.insert(.normal) }
+        let corners = try vertices.map { vertex in
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            var string = $0.position.offString
-            if options.vertexNormals { string += " \($0.normal.offString)" }
-            if options.vertexColors { string += " \($0.color.offString)" }
-            if options.textureCoordinates { string += " \($0.texcoord.x.compactString) \($0.texcoord.y.compactString)" }
-            return string
+            let p = vertex.position
+            let n = vertex.normal
+            let uv = vertex.texcoord
+            let rgba = vertex.color.components.map { $0.clamped(to: 0...1) }
+            return Geomview.OFF.Vertex(
+                [p.x, p.y, p.z],
+                normal: options.vertexNormals ? Vector::Vector(x: n.x, y: n.y, z: n.z) : nil,
+                color: options.vertexColors
+                    ? Geomview.OFF.Vertex.Color(red: rgba[0], green: rgba[1], blue: rgba[2], alpha: rgba[3]) : nil,
+                texture: options.textureCoordinates
+                    ? Point::Point(x: uv.x.isFinite ? uv.x : 0, y: uv.y.isFinite ? uv.y : 0) : nil
+            )
         }
-        let indexStrings = try zip(indices, colors).map { indices, color in
+        let faces = try zip(indices, colors).map { indices, color in
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
             // Explicit white prevents uncolored faces becoming Geomview's gray fallback
             // when other faces in the same mesh have colors.
-            let colorString = hasFaceColors ? " \((color ?? .white).offString)" : ""
-            return "\(indices.count) \(indices.map(\.description).joined(separator: " "))\(colorString)"
+            let rgba = hasFaceColors ? (color ?? .white).components.map { $0.clamped(to: 0...1) } : nil
+            return Geomview.OFF.Face(
+                indices.map { Index(_unchecked: Ordinal(UInt($0))) },
+                color: rgba.map { .reals(red: $0[0], green: $0[1], blue: $0[2], alpha: $0[3]) }
+            )
+        }
+        let text = try readingModel {
+            try Geomview.OFF(header: Geomview.OFF.Header(prefixes), vertices: corners, faces: faces)
+                .serialize(isCancelled: isCancelled, number: \.compactString)
         }
         try checkCancellation(isCancelled)
-        return [
-            (options.textureCoordinates ? "ST" : "") + (options.vertexColors ? "C" : "") +
-                (options.vertexNormals ? "N" : "") + "OFF",
-            "\(vertices.count) \(indices.count) 0",
-            vertexStrings.joined(separator: "\n"),
-            indexStrings.joined(separator: "\n"),
-        ].joined(separator: "\n")
-    }
-}
-
-private extension Color {
-    var offString: String {
-        // Unlike coordinates, face colors require an explicit floating-point spelling:
-        // integer tokens (including 0 and 1) denote values in the 0 ... 255 range.
-        components.map {
-            let value = String($0.clamped(to: 0 ... 1))
-            // OpenSCAD identifies floating-point colors by their decimal point,
-            // including when the value uses scientific notation.
-            return value.contains(".") ? value : value.replacingOccurrences(of: "e", with: ".0e")
-        }.joined(separator: " ")
-    }
-}
-
-private extension Vector {
-    var offString: String {
-        "\(x.compactString) \(y.compactString) \(z.compactString)"
+        return String(formatBytes: text.dropLast())
     }
 }
 
@@ -186,27 +180,48 @@ public extension Mesh {
     ) throws {
         var cancellationCountdown = cancellationCheckInterval
         try checkCancellation(isCancelled)
-        var lines = StringLines(offString)
-        guard let counts = lines.readHeader() else {
-            return nil
-        }
+        guard
+            let document = try readModel({
+                try Geomview.OFF.parse(offString.formatBytes(), isCancelled: isCancelled)
+            }), document.header.dimension == nil, document.header.encoding == .ascii,
+            !document.header.prefixes.contains(.homogeneous)
+        else { return nil }
         var vertices = [Vertex]()
-        for _ in 0 ..< counts.vertices {
+        vertices.reserveCapacity(document.vertices.count)
+        for vertex in document.vertices {
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            guard let vertex = lines.readVertex(options: counts.options) else { return nil }
-            vertices.append(vertex)
+            let rgba = vertex.color.map { [$0.red, $0.green, $0.blue, $0.alpha] }
+            guard rgba?.allSatisfy((0...1).contains) ?? true else { return nil }
+            vertices.append(
+                Vertex(
+                    Vector(vertex.position),
+                    vertex.normal.map { Vector($0.x, $0.y, $0.z) },
+                    vertex.texture.map { Vector($0.x, $0.y) },
+                    rgba.flatMap { Color($0) }
+                )
+            )
         }
+        let materialLookup = materialLookup ?? { $0 }
         var faces = [Polygon]()
-        for _ in 0 ..< counts.faces {
+        for face in document.faces {
             try checkCancellation(isCancelled, countdown: &cancellationCountdown)
-            guard let face = lines.readFace(
-                with: vertices,
-                materialLookup: materialLookup ?? { $0 },
-                isCancelled: isCancelled
-            ) else {
-                return nil
+            let color: Color?
+            switch face.color {
+            case nil, .index: color = nil
+
+            case .integers(let red, let green, let blue, let alpha):
+                color = Color([red, green, blue, alpha ?? 255].map { Double($0) / 255 })
+
+            case .reals(let red, let green, let blue, let alpha):
+                let rgba = [red, green, blue, alpha ?? 1]
+                guard rgba.allSatisfy((0...1).contains) else { return nil }
+                color = Color(rgba)
             }
-            faces += face
+            faces += [Polygon](
+                face.vertices.map { vertices[Int(bitPattern: $0)] },
+                material: materialLookup(color),
+                isCancelled: isCancelled
+            )
         }
         var mesh = Mesh(faces)
         if options.repairWinding ?? true {
@@ -214,99 +229,5 @@ public extension Mesh {
         }
         try checkCancellation(isCancelled)
         self = mesh
-    }
-}
-
-private extension StringLines {
-    mutating func readParts() -> [String]? {
-        while let line = popFirst() {
-            let parts = line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace).map(String.init)
-            if !parts.isEmpty { return parts }
-        }
-        return nil
-    }
-
-    mutating func readHeader() -> (vertices: Int, faces: Int, options: OFFTextOptions)? {
-        guard var parts = readParts() else { return nil }
-        var options = OFFTextOptions()
-        var header = parts[0].uppercased()[...]
-        if header.hasPrefix("ST") {
-            options.textureCoordinates = true
-            header = header.dropFirst(2)
-        }
-        if header.hasPrefix("C") {
-            options.vertexColors = true
-            header = header.dropFirst()
-        }
-        if header.hasPrefix("N") {
-            options.vertexNormals = true
-            header = header.dropFirst()
-        }
-        if header == "OFF" {
-            parts.removeFirst()
-            if parts.isEmpty { parts = readParts() ?? [] }
-        }
-        let counts = parts.compactMap(Int.init)
-        guard (2 ... 3).contains(counts.count), counts.count == parts.count,
-              counts.allSatisfy({ $0 >= 0 })
-        else { return nil }
-        return (counts[0], counts[1], options)
-    }
-
-    mutating func readVertex(options: OFFTextOptions) -> Vertex? {
-        let count = 3 + (options.vertexNormals ? 3 : 0) + (options.vertexColors ? 4 : 0) +
-            (options.textureCoordinates ? 2 : 0)
-        guard let parts = readParts(), parts.count == count else { return nil }
-        let values = parts.compactMap(Double.init)
-        guard values.count == count, values.allSatisfy(\.isFinite) else { return nil }
-        var components = values[...]
-        func readVector() -> Vector {
-            defer { components = components.dropFirst(3) }
-            return Vector(components.prefix(3))
-        }
-        let position = readVector()
-        let normal = options.vertexNormals ? readVector() : nil
-        var color: Color?
-        if options.vertexColors {
-            let rgba = components.prefix(4)
-            guard rgba.allSatisfy({ (0 ... 1).contains($0) }) else { return nil }
-            color = Color(rgba)
-            components = components.dropFirst(4)
-        }
-        let texcoord = options.textureCoordinates ? Vector(components) : nil
-        return Vertex(position, normal, texcoord, color)
-    }
-
-    mutating func readFace(
-        with vertices: [Vertex],
-        materialLookup: @Sendable (Color?) -> Mesh.Material?,
-        isCancelled: CancellationHandler
-    ) -> [Polygon]? {
-        guard let parts = readParts(), let count = Int(parts[0]), count >= 0, count < parts.count else {
-            return nil
-        }
-        let indices = parts.dropFirst().prefix(count).compactMap(Int.init)
-        guard indices.count == count, indices.allSatisfy(vertices.indices.contains) else { return nil }
-        let components = Array(parts.dropFirst(count + 1))
-        let color: Color?
-        switch components.count {
-        case 0:
-            color = nil
-        case 1:
-            // A palette index refers to an external Geomview colormap, not an RGB value.
-            guard let index = Int(components[0]), index >= 0 else { return nil }
-            color = nil
-        case 3, 4:
-            let values = components.compactMap(Double.init)
-            let integerColors = components.allSatisfy { Int($0) != nil }
-            let scale = integerColors ? 255.0 : 1.0
-            guard values.count == components.count,
-                  values.allSatisfy({ $0.isFinite && (0 ... scale).contains($0) })
-            else { return nil }
-            color = Color(values.map { $0 / scale })
-        default:
-            return nil
-        }
-        return .init(indices.map { vertices[$0] }, material: materialLookup(color), isCancelled: isCancelled)
     }
 }

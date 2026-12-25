@@ -90,6 +90,104 @@ extension Outline {
 }
 
 extension Outline {
+    func polygons(
+        _ region: Region,
+        corners sources: some Swift.Sequence<Vector>,
+        material: Mesh.Material?
+    ) -> [Polygon] {
+        var known = PlaceIndex<Vector>()
+        for source in sources { known.insert(source, at: flat.flattenPoint(source)) }
+        func polygon(_ ring: [Vector]) -> Polygon? {
+            let corners = ring.map { known.nearest($0) ?? flat.unflattenPoint($0, onto: plane) }
+            guard let polygon = Polygon(corners.removingAdjacentDuplicates(), material: material) else { return nil }
+            return polygon.plane.normal.dot(plane.normal) < 0 ? polygon.inverted() : polygon
+        }
+        func polygons(_ region: Region) -> [Polygon] {
+            Self.areas(region).flatMap { outer, holes -> [Polygon] in
+                if holes.isEmpty, let polygon = polygon(outer) { return [polygon] }
+                if let ring = Self.whole(outer, holes) {
+                    let corners = ring.map { known.nearest($0) ?? flat.unflattenPoint($0, onto: plane) }
+                    return [
+                        Polygon(
+                            unchecked: (isMirrored ? corners.reversed() : corners).map { Vertex($0, plane.normal) },
+                            plane: plane,
+                            isConvex: false,
+                            sanitizeNormals: false,
+                            material: material
+                        )
+                    ]
+                }
+                return Self.halves(Region(subpaths: ([outer] + holes).compactMap(Self.ring))).flatMap(polygons)
+            }
+        }
+        return polygons(region)
+    }
+
+    private static func whole(_ outer: [Vector], _ holes: [[Vector]]) -> [Vector]? {
+        func polygon(_ ring: [Vector]) -> Polygon::Polygon<Point::Point<2, Double>> {
+            let corners = ring.map { Point::Point(x: $0.x, y: $0.y) }
+            return Polygon::Polygon(corners[0], corners[1], corners[2], remaining: Array(corners.dropFirst(3)))
+        }
+        guard let mesh = try? Mesh::Mesh(filling: polygon(outer), holes: holes.map(polygon)) else { return nil }
+        let faces = mesh.faces.map { $0.vertices.map { Int(bitPattern: $0) } }
+        var sides = [SIMD2<Int>: (face: Int, corner: Int)]()
+        for (face, corners) in faces.enumerated() {
+            for corner in corners.indices {
+                sides[SIMD2(corners[corner], corners[(corner + 1) % corners.count])] = (face, corner)
+            }
+        }
+        func side(_ place: (face: Int, corner: Int)) -> SIMD2<Int> {
+            let corners = faces[place.face]
+            return SIMD2(corners[place.corner], corners[(place.corner + 1) % corners.count])
+        }
+        func twin(_ side: SIMD2<Int>) -> SIMD2<Int> { SIMD2(side.y, side.x) }
+        var joined = Set<SIMD2<Int>>()
+        var reached = Set([0])
+        var pending = [0]
+        while let face = pending.popLast() {
+            for corner in faces[face].indices {
+                let side = side((face, corner))
+                guard let other = sides[twin(side)], reached.insert(other.face).inserted else { continue }
+                joined.formUnion([side, twin(side)])
+                pending.append(other.face)
+            }
+        }
+        guard reached.count == faces.count else { return nil }
+        let start = SIMD2(0, 1)
+        guard sides[start] != nil, !joined.contains(start) else { return nil }
+        var ring = [Vector]()
+        var here = start
+        repeat {
+            let point = mesh.vertices[here.x]
+            ring.append(Vector(point.x, point.y))
+            guard var place = sides[here] else { return nil }
+            place.corner = (place.corner + 1) % faces[place.face].count
+            while joined.contains(side(place)), let other = sides[twin(side(place))] {
+                place = (other.face, (other.corner + 1) % faces[other.face].count)
+            }
+            here = side(place)
+        } while here != start
+        return ring
+    }
+
+    private static func halves(_ region: Region) -> [Region] {
+        let corners = region.subpaths.flatMap(corners)
+        let levels = corners.map(\.y).sorted()
+        guard let low = levels.first, let high = levels.last else { return [] }
+        let middle = (low + high) / 2
+        let inner = levels.filter { $0 > low + epsilon && $0 < high - epsilon }
+        guard let level = inner.min(by: { abs($0 - middle) < abs($1 - middle) }) else { return [] }
+        let left = (corners.map(\.x).min() ?? 0) - 1
+        let right = (corners.map(\.x).max() ?? 0) + 1
+        return [(low - 1, level), (level, high + 1)].compactMap { from, to in
+            guard let band = ring([Vector(left, from), Vector(right, from), Vector(right, to), Vector(left, to)])
+            else { return nil }
+            return operation { () throws(Region.Error) in
+                try region.intersection(Region(subpaths: [band]), rule: .nonzero, tolerance: tolerance)
+            }
+        }
+    }
+
     static func piece(_ points: [Vector]) -> Piece? {
         try? Piece(points.map { Point::Point(x: $0.x, y: $0.y) })
     }
@@ -153,33 +251,43 @@ extension Outline {
         Array(zip(ring, ring.dropFirst() + ring.prefix(1)))
     }
 
-    private static func pieces(_ region: Region) -> [Piece]? {
+    private static func areas(_ region: Region) -> [(outer: [Vector], holes: [[Vector]])] {
         let rings = region.subpaths.map(corners)
-        let outers = rings.filter { $0.vectorArea.z > 0 }
-        var holes = [[[Vector]]](repeating: [], count: outers.count)
+        var areas = rings.filter { $0.vectorArea.z > 0 }.map { (outer: $0, holes: [[Vector]]()) }
         for ring in rings where ring.vectorArea.z <= 0 {
-            let owner = outers.indices.filter { contains(outers[$0], ring) }
-                .min { outers[$0].vectorArea.z < outers[$1].vectorArea.z }
-            if let owner { holes[owner].append(ring) }
+            let owner = areas.indices.filter { contains(areas[$0].outer, ring) }
+                .min { areas[$0].outer.vectorArea.z < areas[$1].outer.vectorArea.z }
+            if let owner { areas[owner].holes.append(ring) }
         }
+        return areas
+    }
+
+    private static func faces(_ outer: [Vector], _ holes: [[Vector]]) -> [[Vector]]? {
         func polygon(_ ring: [Vector]) -> Polygon::Polygon<Point::Point<3, Double>> {
             let corners = ring.map { Point::Point(x: $0.x, y: $0.y, z: 0) }
             return Polygon::Polygon(corners[0], corners[1], corners[2], remaining: Array(corners.dropFirst(3)))
         }
+        guard
+            let mesh = try? Mesh::Mesh(filling: polygon(outer), holes: holes.map(polygon), within: epsilon)
+                .joined(within: epsilon)
+        else { return nil }
+        return mesh.faces.map { face in
+            face.vertices.map { index in
+                let corner = mesh.vertices[Int(bitPattern: index)]
+                return Vector(corner.x, corner.y)
+            }
+        }
+    }
+
+    private static func pieces(_ region: Region) -> [Piece]? {
         var pieces = [Piece]()
-        for (outer, holes) in zip(outers, holes) {
+        for (outer, holes) in areas(region) {
             if holes.isEmpty, pointsAreConvex(outer) {
                 piece(outer).map { pieces.append($0) }
                 continue
             }
-            guard
-                let mesh = try? Mesh::Mesh(filling: polygon(outer), holes: holes.map(polygon), within: epsilon)
-                    .joined(within: epsilon)
-            else { return nil }
-            for face in mesh.faces {
-                let corners = face.vertices.map { mesh.vertices[Int(bitPattern: $0)] }
-                piece(corners.map { Vector($0.x, $0.y) }).map { pieces.append($0) }
-            }
+            guard let faces = faces(outer, holes) else { return nil }
+            pieces += faces.compactMap(piece)
         }
         return pieces
     }
