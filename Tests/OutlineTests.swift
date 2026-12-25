@@ -72,4 +72,32 @@ final class OutlineTests: XCTestCase {
             )
         }
     }
+
+    func testInsetKeepsTheHoleWhereTheOutlineComesClose() {
+        let shape = Path(subpaths: [
+            Path([.point(0, 0), .point(4, 0), .point(5, 3), .point(6, 0), .point(10, 0), .point(10, 10), .point(0, 10)]).closed(),
+            Path([.point(6, 4), .point(6, 6), .point(8, 6), .point(8, 4)]).closed(),
+        ])
+        for material in [nil, Color.red] {
+            let mesh = Mesh.extrude(shape, material: material)
+            for distance in [0.1, 0.25, -0.25] {
+                let inset = mesh.inset(by: distance)
+                let expected = Mesh.extrude(shape.inset(by: distance), depth: 1 - 2 * distance)
+                XCTAssertTrue(inset.isWatertight)
+                XCTAssertEqual(inset.polygons.count, mesh.polygons.count)
+                XCTAssertEqual(inset.surfaceArea, expected.surfaceArea, accuracy: 1e-9)
+                XCTAssertEqual(inset.signedVolume, expected.signedVolume, accuracy: 1e-9)
+            }
+        }
+    }
+
+    #if canImport(CoreText)
+    func testTextFillAddsNoCorner() {
+        for path in Path.text("hello8") {
+            let corners = path.subpaths.reduce(0) { $0 + Set($1.points.map(\.position)).count }
+            let triangles = Mesh.fill(path, faces: .front).triangulate().polygons.count
+            XCTAssertEqual(triangles, corners + 2 * (path.subpaths.count - 1) - 2)
+        }
+    }
+    #endif
 }

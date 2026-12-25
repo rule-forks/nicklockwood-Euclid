@@ -6,7 +6,7 @@ A fork of `nicklockwood/Euclid`. Not affiliated with `nicklockwood`.
 
 The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, to be given over rule.codes' packages. This fork is in preparation. On rule.codes' packages stand its vectors, the trigonometry of its angles, the sRGB curve of its colours, the joining, cutting, hulls, sums and insets of its closed paths, the insets, triangles and convex pieces of its polygons, a polygon's split along a plane, the filling of closed paths, the inset of closed solids, and the reading and writing of STL, PLY, OBJ, MTL and OFF files. The rest is still the original's code.
 
-Code that is written against the original builds against this package when its manifest changes the lines below. The module is still `Euclid`, and the original's own tests pass against it on Linux.
+Code that is written against the original builds against this package when its manifest changes the lines below. The module is still `Euclid`, and the original's own tests pass against it on Linux and macOS, except those listed under What differs.
 
 ```swift
 // The original
@@ -42,6 +42,9 @@ No rule.codes package depends on this one.
 
 - test `EuclidTests.PathCSGTests.testPathBooleansPreserveCurvatureAndColors`: it cuts a circle of 16 corners with a square that only touches it, and asks for a corner that is not curved. The square takes nothing away, so the fork gives the circle back with its 16 curved corners. The original moves two of the corners by 1e-12 while it fills and cuts, and no longer sees that they are on the curve.
 - test `EuclidTests.PLYImportTests.testCanonicalColorPropertiesTakePrecedenceOverDiffuseAliases`: its file declares a property as `uchar`, a whole number from 0 to 255, and gives it the values 0.9, 0.8 and 0.7. The PLY format has no such value, so the fork refuses the file.
+- test `EuclidTests.RegressionTests.testMakeExtrudedTextWatertight` on macOS: it extrudes the word "Hello" along a curve, asks that the solid has open edges, and then repairs it. The fork's solid has none to begin with.
+- test `EuclidTests.TextTests.testLowercaseTextFillDoesNotNeedDetessellation` on macOS: it asks for 206 triangles in the filled word "hello". The original adds corners on the outline of a letter with a hole. The fork uses only the letter's own corners and needs 202 for the same area.
+- test `EuclidTests.TextTests.testLowercaseEFillHasNoScanlineArtifacts` on macOS: it asks for 88 triangles in both sides of a filled "e". The fork needs 86, for the same reason.
 
 ## License
 

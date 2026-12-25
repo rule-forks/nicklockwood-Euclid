@@ -101,9 +101,11 @@ private extension Mesh {
         let surface = Mesh::Mesh(faces).welded
         guard let moved = try? surface.offset(by: -distance, isCancelled: isCancelled) else { return nil }
         var result = [Polygon]()
-        for (polygon, face) in zip(polygons, moved.faces) {
-            let vertices = zip(polygon.vertices, face.vertices).map { vertex, index in
-                let point = moved.vertices[Int(bitPattern: index)]
+        for ((polygon, before), after) in zip(zip(polygons, surface.faces), moved.faces) {
+            let corners = Dictionary(zip(before.vertices, polygon.vertices)) { first, _ in first }
+            let vertices = zip(polygon.vertices, zip(before.vertices, after.vertices)).map { vertex, indices in
+                let point = moved.vertices[Int(bitPattern: indices.1)]
+                let vertex = indices.0 == indices.1 ? vertex : corners[indices.1] ?? vertex
                 return vertex.withPosition(Vector(point.x, point.y, point.z))
             }
             guard let polygon = Polygon(vertices, material: polygon.material) else { return nil }
