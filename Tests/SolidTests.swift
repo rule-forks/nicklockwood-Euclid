@@ -141,6 +141,37 @@ final class SolidTests: XCTestCase {
         }
     }
 
+    /// Four faces meet in some corners of the ball, so the ring's copy of a face of the ball lies 1e-13 beside the ball's own.
+    /// The areas are those that the library Manifold gives for the same solids.
+    func testASolidLessWhatItWasMadeFromLeavesNoFilm() {
+        func placed(_ mesh: Mesh, _ turn: [Double], at place: Vector) -> Mesh {
+            mesh.rotated(by: Rotation(roll: .degrees(turn[0]), yaw: .degrees(turn[1]), pitch: .degrees(turn[2]))).translated(by: place)
+        }
+        let corners: [(Double, Double)] = [
+            (0.9725755248291662, 0), (0.24518314650110495, 0.17813598308322154), (0.22667907735859844, 0.6976464646086341),
+            (-0.08691170847331602, 0.26748673435609976), (-0.549815045455852, 0.3994640130608773),
+            (-0.4673178085818066, 5.72299258464265e-17), (-0.6757706132540117, -0.4909760897053025),
+            (-0.1038931583113856, -0.3197502629600936), (0.21214461740340673, -0.6529139964828081),
+            (0.4367988826729169, -0.3173529644470982),
+        ]
+        let outline = Path(corners.map { .point($0.0, $0.1) }).closed()
+        let ball = placed(
+            .sphere(radius: 1.4570981400204446 / 2, slices: 6), [93.34242296804474, 129.54769637687042, 172.2986766753959],
+            at: [-0.3566615544908178, -0.35802953417995076, -0.38974337440616225]
+        )
+        let ring = placed(
+            .extrude(Path(subpaths: [outline, outline.scaled(by: 0.5)]), depth: 1.435924306333011),
+            [182.24986413122093, 238.43483840798947, 4.929647591840469],
+            at: [-0.3307426667388563, -0.31350607514797835, 0.2882611900415656]
+        )
+        let both = ball.union(ring)
+        for rest in [both.subtracting(ball), both.symmetricDifference(ball)] {
+            XCTAssertTrue(rest.isWatertight)
+            XCTAssertEqual(rest.signedVolume, 0.704242832, accuracy: 1e-7)
+            XCTAssertEqual(rest.surfaceArea, 10.651700149, accuracy: 1e-6)
+        }
+    }
+
     func testTheInsideAndTheOutsideOfASurfaceMeetInEqualCorners() {
         for (index, (a, b)) in Self.pairs.prefix(20).enumerated() {
             let marked = a.stencil(b)

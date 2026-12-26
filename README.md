@@ -83,8 +83,8 @@ What is not compared there, because it is never the same:
 
 Where the fork is worse, and a repair is planned:
 
+- Joining or cutting two small solids takes about 25 to 35 times as long, 3 to 6 milliseconds for 0.1 to 0.2. The fork cuts with exact numbers, so that its results are closed.
 - An inset by more than half the thickness of a wall takes longer. Of 1,199 random solids the slowest took 28 seconds, a turned one with a waist, and most took less than a tenth of a second.
-- Joining or cutting two small solids takes about 25 to 35 times as long, 5 to 7 milliseconds for 0.2.
 
 ## License
 
