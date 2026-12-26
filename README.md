@@ -4,7 +4,7 @@ Building this package gives a work under the AGPL 3.0 (`LICENSE`) or under rule.
 
 A fork of `nicklockwood/Euclid`. Not affiliated with `nicklockwood`.
 
-The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, to be given over rule.codes' packages. This fork is in preparation. On rule.codes' packages stand its vectors, the trigonometry of its angles, the sRGB curve of its colours, the joining, cutting, hulls, sums and insets of its closed paths, the insets, triangles and convex pieces of its polygons, a polygon's split along a plane, the filling of closed paths, the inset of closed solids, the joining, cutting and intersecting of meshes, their parts in front of a plane or outside of another mesh, convex hulls and Minkowski sums, and the reading and writing of STL, PLY, OBJ, MTL and OFF files. The rest is still the original's code.
+The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, given over rule.codes' packages wherever they have a good replacement for its code. On rule.codes' packages stand its vectors, the trigonometry of its angles, the sRGB curve of its colours, the joining, cutting, hulls, sums and insets of its closed paths, the insets, triangles and convex pieces of its polygons, a polygon's split along a plane, the filling of closed paths, the inset of closed solids, the joining, cutting and intersecting of meshes, their parts in front of a plane or outside of another mesh, convex hulls and Minkowski sums, and the reading and writing of STL, PLY, OBJ, MTL and OFF files. The rest is the original's code, listed under What is kept. All of the original's API is there, on Linux and on Apple platforms, its bridges to Apple's frameworks included.
 
 Code that is written against the original builds against this package when its manifest changes the lines below. The module is still `Euclid`, and the original's own tests pass against it on Linux and macOS, except those listed under What differs.
 
@@ -33,6 +33,8 @@ swift package config set-mirror --original https://github.com/nicklockwood/Eucli
 ```
 
 This works for a dependency that writes `.product(name: "Euclid", package: "Euclid")`. It does not work for one that writes `"Euclid"` alone, because SwiftPM then finds no package of that name; that dependency must change its manifest first. Without a mirror SwiftPM refuses two packages with the same module.
+
+Set the mirror before SwiftPM resolves the changed manifest for the first time. If it has already resolved without the mirror, `Package.resolved` pins the original beside the fork, and with the mirror SwiftPM then builds the original's code from this repository, without an error. `swift package update` repairs that. In `Package.resolved` the pin of `nicklockwood-euclid` then names the branch `main`, and no pin names version 0.10.16.
 
 On Apple platforms a mirror helps only where the package that takes the original declares version 27 too: SwiftPM refuses a package that depends on one with a higher minimum version than its own. Most libraries declare a lower one, and such a library needs a fork of its own before it can stand beside this one there. Linux has no such limit.
 
@@ -83,10 +85,57 @@ What is not compared there, because it is never the same:
 - A corner of an inset outline that would reach further than 1,000 times the distance is cut off.
 - Files are read as their formats say. An OFF file whose keyword is in lowercase or that states no number of edges is refused, and so is a PLY file with an unknown line in its header. An OBJ face that gives a texture place or a normal to some of its corners only, or one that does not exist, keeps its shape and loses these for all its corners. An empty mesh is written with fewer empty lines.
 
-Where the fork is worse, and a repair is planned:
+The fork is also slower, and repairs are planned. Joining or cutting two small solids takes about 25 to 35 times as long, 3 to 6 milliseconds for 0.1 to 0.2, because the fork cuts with exact numbers, so that its results are closed. An inset of a solid by more than half the thickness of a wall takes longer: of 1,199 random solids the slowest took 28 seconds, a turned one with a waist, and most took less than a tenth of a second. Beside that, in counted instructions, the inset of an outline takes 1.9 times the original's, writing files 1.4 times and a convex hull 1.4 times.
 
-- Joining or cutting two small solids takes about 25 to 35 times as long, 3 to 6 milliseconds for 0.1 to 0.2. The fork cuts with exact numbers, so that its results are closed.
-- An inset by more than half the thickness of a wall takes longer. Of 1,199 random solids the slowest took 28 seconds, a turned one with a waist, and most took less than a tenth of a second.
+## What is kept from Euclid
+
+About nine tenths of the lines in `Sources` are still the original's. These files are the original's, byte for byte:
+
+- `Sources/ApproximateEquality.swift`: the tolerance within which Euclid calls two values equal is its own.
+- `Sources/Bounded.swift`: a protocol of the original's API.
+- `Sources/Bounds.swift`: Euclid's boxes may be empty or inverted, and rule.codes' may not.
+- `Sources/Euclid+AppKit.swift`: a bridge to Apple's framework.
+- `Sources/Euclid+CoreGraphics.swift`: a bridge to Apple's framework.
+- `Sources/Euclid+CoreText.swift`: a bridge to Apple's framework.
+- `Sources/Euclid+ModelIO.swift`: a bridge to Apple's framework.
+- `Sources/Euclid+SIMD.swift`: a bridge to Apple's framework.
+- `Sources/Euclid+SceneKit.swift`: a bridge to Apple's framework.
+- `Sources/Euclid+UIKit.swift`: a bridge to Apple's framework.
+- `Sources/Line.swift`: rule.codes' nearest point on a line gives another last digit and took 332 nanoseconds for 4.
+- `Sources/LineComparable.swift`: a protocol of the original's API.
+- `Sources/LineSegment.swift`: rule.codes' nearest point on a segment gives another last digit and took 119 nanoseconds for 6.
+- `Sources/Mesh+IO.swift`: which file name means which format, and the options of the API. The formats themselves are read and written by rule.codes.
+- `Sources/Mesh+Texcoords.swift`: the formulas by which Euclid lays a texture on a mesh are its own.
+- `Sources/MiterLimit.swift`: a value of the original's API.
+- `Sources/Path+Shapes.swift`: Euclid makes an arc of a number of segments, and rule.codes makes true arcs. Its curves differ in the last digits. Its rounded rectangles and text were not compared.
+- `Sources/PathPoint.swift`: a value of the original's API, which rule.codes has no counterpart for.
+- `Sources/Rotation.swift`: rule.codes' rotations give other last digits and fold angles above 180 degrees.
+- `Sources/Stretchable.swift`: a part of Euclid's own shapes.
+- `Sources/Transform.swift`: a value of the original's API, which rule.codes has no counterpart for.
+- `Sources/VertexSet.swift`: finds the corners that Euclid's tolerance calls equal.
+
+In these files a large part is the original's:
+
+- `Sources/Angle.swift`: Euclid turns an angle that is not finite into 0 at each step.
+- `Sources/Color.swift`: Euclid keeps red, green, blue and alpha, and rule.codes' colour another form.
+- `Sources/Euclid+RealityKit.swift`: a bridge to Apple's framework.
+- `Sources/Interpolatable.swift`: rule.codes' formulas between two values give other last digits.
+- `Sources/LineSegment+CSG.swift`: rule.codes' planes do not cut a line piece and keep its values.
+- `Sources/Mesh+CSG.swift`: which solids of a mesh are combined with which, the outline a plane makes in a mesh, and the normals and texture places of a hull.
+- `Sources/Mesh+Shapes.swift`: Euclid's shapes carry normals and texture places, and their corners differ from those of rule.codes' shapes, except for the cube's.
+- `Sources/Mesh.swift`: closing holes, smoothing normals, dividing faces and the check whether a mesh is closed follow Euclid's own rules, which rule.codes' packages do not have.
+- `Sources/OBJMaterial.swift`: opacity in the pictures that Apple's frameworks read.
+- `Sources/Path.swift`: Euclid's paths may be open or leave their plane.
+- `Sources/Path+CSG.swift`: cutting an open path, and putting colours and curvature back on a result.
+- `Sources/Path+Inset.swift`: the inset of a path that is open or leaves its plane.
+- `Sources/PlaneComparable.swift`: a protocol of the original's API.
+- `Sources/PointComparable.swift`: a protocol of the original's API.
+- `Sources/Polygon+CSG.swift`: the outline a plane makes in a polygon.
+- `Sources/Polygon.swift`: joining faces into ones with inward corners, and dividing them to a number of sides.
+- `Sources/Transformable.swift`: moving, turning and scaling each of Euclid's own types.
+- `Sources/Utilities.swift`: the filling of outlines that leave their plane, and the checks on corners within Euclid's tolerance.
+- `Sources/Vector.swift`: ordering, ranges, tolerances and the stored form of a vector.
+- `Sources/Vertex.swift`: a value of the original's API.
 
 ## License
 
