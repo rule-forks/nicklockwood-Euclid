@@ -168,7 +168,9 @@ public extension Vertex {
 
     /// Returns a new vertex with the normal inverted.
     func inverted() -> Vertex {
-        Vertex(unchecked: position, -normal, texcoord, color)
+        var vertex = self
+        vertex.normal = -normal
+        return vertex
     }
 
     /// Linearly interpolates between two vertices.

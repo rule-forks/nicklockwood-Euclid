@@ -75,6 +75,7 @@ let package = Package(
                 .target(name: "Euclid")
             ],
             path: "Tests",
+            exclude: ["Same Input"],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

@@ -135,21 +135,33 @@ public extension Mesh {
     init?(objString: String, options: ImportOptions = .init(), isCancelled: CancellationHandler) throws {
         var cancellationCountdown = cancellationCheckInterval
         try checkCancellation(isCancelled)
-        let text = String(formatBytes: objString.formatBytes(lowercasingKeywords: true)[...])
-        guard
-            let file = try readModel({
+        var text = String(formatBytes: objString.formatBytes(lowercasingKeywords: true)[...])
+        func read(_ text: String) throws -> (file: Wavefront.OBJ.File, faulty: Set<Int>)? {
+            var faulty = Set<Int>()
+            let file = try readModel {
                 try Wavefront.OBJ.File(
                     parsing: text,
                     isCancelled: isCancelled,
                     skipping: { error in
                         switch error.reason {
-                        case .number, .argumentCount, .cancelled, .unwritable: false
-                        case .corner, .index, .cornerCount, .mixedCorners, .smoothing, .name: true
+                        case .number, .argumentCount, .cancelled, .unwritable: return false
+                        case .cornerCount, .smoothing, .name: return true
+
+                        case .corner, .index, .mixedCorners:
+                            faulty.insert(error.line)
+                            return true
                         }
                     }
                 )
-            })
-        else { return nil }
+            }
+            return file.map { ($0, faulty) }
+        }
+        guard var (file, faulty) = try read(text) else { return nil }
+        while let reduced = text.reducingFaces(at: faulty) {
+            text = reduced
+            guard let next = try read(text) else { return nil }
+            (file, faulty) = next
+        }
         var vertices = [Vertex]()
         var normals = [Vector]()
         var texcoords = [Vector]()
@@ -185,5 +197,24 @@ public extension Mesh {
         }
         try checkCancellation(isCancelled)
         self = mesh
+    }
+}
+
+extension String {
+    fileprivate func reducingFaces(at numbers: Set<Int>) -> String? {
+        guard !numbers.isEmpty else { return nil }
+        var isReduced = false
+        let lines = split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated().map { offset, line -> String in
+            let words = line.split(whereSeparator: \.isWhitespace)
+            guard numbers.contains(offset + 1), words.first == "f", words.contains(where: { $0.contains("/") }) else {
+                return String(line)
+            }
+            isReduced = true
+            let corners = words.dropFirst().map { $0.split(separator: "/", omittingEmptySubsequences: false) }
+            let hasTexture = corners.contains { $0.count > 1 && !$0[1].isEmpty }
+            let hasNormals = corners.allSatisfy { $0.count == 3 && !$0[2].isEmpty }
+            return (["f"] + corners.map { hasTexture && hasNormals ? "\($0[0])//\($0[2])" : String($0[0]) }).joined(separator: " ")
+        }
+        return isReduced ? lines.joined(separator: "\n") : nil
     }
 }

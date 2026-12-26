@@ -78,6 +78,27 @@ final class SolidTests: XCTestCase {
         }
     }
 
+    func testADifferenceFarFromTheOriginIsClosed() {
+        for (index, (a, b)) in Self.pairs.prefix(20).enumerated() {
+            for place in [Vector(6000, 2000, 7000), Vector(-4500, 8000, 300)] {
+                let (first, second) = (a.translated(by: place), b.translated(by: place))
+                XCTAssertTrue(first.isWatertight && second.isWatertight, "pair \(index)")
+                XCTAssertTrue(first.subtracting(second).isWatertight, "pair \(index)")
+            }
+        }
+    }
+
+    func testAHullIsClosedWhereCornersLieAlmostOnAnEdge() {
+        var chance = Chance(state: 6597)
+        for index in 0 ..< 40 {
+            let cone = Self.solid(3, &chance), other = Self.solid(index % 5, &chance)
+            for size in [1, 10000.0] {
+                let hull = cone.scaled(by: size).convexHull(with: other.scaled(by: size))
+                XCTAssertTrue(hull.isWatertight, "hull \(index) at size \(size)")
+            }
+        }
+    }
+
     func testABoxDividesSweptLettersWithoutLoss() {
         #if canImport(CoreText)
         let font = CTFontCreateWithName("comic sans ms" as CFString, 1, nil)

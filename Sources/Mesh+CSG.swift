@@ -1146,7 +1146,7 @@ private extension Mesh {
         if verticesByPosition.isEmpty { return .empty }
         guard !isCancelled() else { return .empty }
         let points = verticesByPosition.keys.sorted().map { Point::Point(coordinates: $0.storage) }
-        guard let hull = try? Hull::Hull<Point::Point<3, Double>>.Solid(points) else { return .empty }
+        guard let hull = try? Hull::Hull<Point::Point<3, Double>>.Solid(points, within: epsilon) else { return .empty }
         var polygons = [Polygon]()
         func append(_ corners: [Point::Point<3, Double>], faceNormal: Vector? = nil) {
             let face = Polygon(
@@ -1283,8 +1283,14 @@ private extension Polygon {
             }
             return normal == .zero ? best : best.withNormal(normal)
         }
-        let faceMaterial = bestMaterial.map(\.value) ?? material
-        self.init(vertices, material: faceMaterial)
+        guard !verticesAreDegenerate(vertices) else { return nil }
+        self.init(
+            unchecked: vertices,
+            plane: Plane(points: vertices.map(\.position)) ?? Plane(unchecked: faceNormal, pointOnPlane: vertices[0].position),
+            isConvex: nil,
+            sanitizeNormals: true,
+            material: bestMaterial.map(\.value) ?? material
+        )
     }
 }
 
