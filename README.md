@@ -70,6 +70,8 @@ The folder `Tests/Same Input` gives the original and the fork the same 10,000 in
 - input `an inset that uses up a part of the outline`: the original moves each corner by itself, and gives a wrong area once sides cross. Against the geometry library GEOS it was wrong in 298 of 1,500 insets, and the fork in none.
 - input `a filled outline with an inward corner`: the face has the same corners, listed from another one, and a ring is cut open in another place. So the lines of a file stand in another order.
 
+In 100,000 inputs, 16 more differ for none of these causes: sums of outlines, thin tips where two outlines meet, and solids that are combined by symmetric difference. In 15 of them the fork gives what the libraries GEOS and Manifold give, and the original is off by up to 0.12. The last one differs by one millionth, the step to which the test rounds.
+
 What is not compared there, because it is never the same:
 
 - In 120 random chains of ten steps, every third on the result before the last one, each of the fork's 1,200 results is closed. None has more than twice the faces of the original's, and the longest step took half a second.
