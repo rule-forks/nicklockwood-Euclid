@@ -76,13 +76,14 @@ What is not compared there, because it is never the same:
 - The number of faces of a result is another in most cases, and about one percent larger in all together. A hull has 13 percent fewer. An outline has fewer corners, because a corner on a straight side is left out unless it has a colour of its own.
 - A polygon with an inward corner stays whole when a plane cuts it. The original gives convex pieces. `tessellate()` gives another number of pieces, mostly a smaller one.
 - An outline without a colour does not take away the colours of the outline it is combined with.
+- An inset of a closed solid by more than half the thickness of a wall is the part that is left, or empty. The original gives a wrong volume for some: for 19 of 161 random rings, against GEOS. The fork gave the right one for 170 of 170 stars and rings.
 - A corner of an inset outline that would reach further than 1,000 times the distance is cut off.
 - Files are read as their formats say. An OFF file whose keyword is in lowercase or that states no number of edges is refused, and so is a PLY file with an unknown line in its header. An OBJ face that gives a texture place or a normal to some of its corners only, or one that does not exist, keeps its shape and loses these for all its corners. An empty mesh is written with fewer empty lines.
 
 Where the fork is worse, and a repair is planned:
 
 - A chain of about seven or more operations, each on the results before it, can split its faces into thousands and become slow or open. That happened to some of 120 random chains of ten, and to none of the chains of three above.
-- An inset of a solid by more than half the thickness of a wall can give a wrong solid, in the original too.
+- An inset by more than half the thickness of a wall takes longer. Of 1,199 random solids the slowest took 28 seconds, a turned one with a waist, and most took less than a tenth of a second.
 - Joining or cutting two small solids takes about 25 to 35 times as long, 5 to 7 milliseconds for 0.2.
 
 ## License

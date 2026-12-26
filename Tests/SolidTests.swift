@@ -213,4 +213,32 @@ final class SolidTests: XCTestCase {
             XCTAssertNotEqual(stopped, result, name)
         }
     }
+
+    /// Two rings of star shape whose inset uses up a part of the wall. The volumes are the area that GEOS 3 gives for the
+    /// outline and its hole moved by the distance, with mitred corners, times the height that is left.
+    func testInsetOfARingLeavesTheWallThatIsThickEnough() {
+        let rings: [(outline: [(Double, Double)], height: Double, distance: Double, volume: Double)] = [
+            ([(0.7, 0), (0.25, 0.43), (-0.32, 0.56), (-0.41, 0), (-0.39, -0.67), (0.15, -0.26)], 1.04, 0.078, 0.10569846896842477),
+            (
+                [(0.8, 0), (0.37, 0.37), (0, 0.85), (-0.29, 0.29), (-0.68, 0), (-0.29, -0.29), (0, -0.78), (0.2, -0.2)],
+                0.91, 0.074, 0.13766145758004722
+            ),
+        ]
+        for (corners, height, distance, volume) in rings {
+            let outline = Path(corners.map { .point($0.0, $0.1) }).closed()
+            let ring = Mesh.extrude(Path(subpaths: [outline, outline.scaled(by: 0.5)]), depth: height)
+            for solid in [ring, ring.triangulate(), ring.rotated(by: Rotation(roll: .degrees(31), yaw: .degrees(17)))] {
+                let inset = solid.inset(by: distance)
+                XCTAssertTrue(inset.isWatertight)
+                XCTAssertEqual(inset.signedVolume, volume, accuracy: 1e-8)
+            }
+        }
+    }
+
+    func testInsetPastTheWallOfARingIsEmpty() {
+        let outline = Path.square(size: 4)
+        let ring = Mesh.extrude(Path(subpaths: [outline, outline.scaled(by: 0.5)]), depth: 9)
+        XCTAssertEqual(ring.inset(by: 0.25).signedVolume, (3.5 * 3.5 - 2.5 * 2.5) * 8.5, accuracy: 1e-8)
+        for distance in [0.6, 0.75, 1.5] { XCTAssertTrue(ring.inset(by: distance).isEmpty) }
+    }
 }

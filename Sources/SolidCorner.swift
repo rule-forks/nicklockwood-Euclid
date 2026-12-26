@@ -55,6 +55,19 @@ extension SolidSurface {
         return result.solidParts(from: polygons + other.polygons, isCancelled: isCancelled).polygons
     }
 
+    func inset(by distance: Double, isCancelled: CancellationHandler) -> Mesh? {
+        guard
+            let result = try? mesh.inset(
+                by: distance,
+                position: \.place,
+                vertex: blend(with: nil),
+                isCancelled: isCancelled
+            )
+        else { return nil }
+        let moved = polygons.map { $0.translated(by: $0.plane.normal * -distance) }
+        return Mesh(result.solidParts(from: moved, isCancelled: isCancelled).polygons)
+    }
+
     func divided(
         by solid: SolidSurface,
         isCancelled: CancellationHandler
