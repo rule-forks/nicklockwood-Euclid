@@ -118,6 +118,37 @@ final class SolidTests: XCTestCase {
         #endif
     }
 
+    func testAChainOfStepsOnEarlierResultsStaysClosedAndSmall() {
+        let steps: [(Mesh, Mesh) -> Mesh] = [
+            { $0.union($1) }, { $0.union($1) }, { $0.subtracting($1) }, { $0.symmetricDifference($1) }, { $0.intersection($1) },
+        ]
+        var chance = Chance(state: 9006)
+        var (before, solid) = (Self.solid(0, &chance), Self.solid(2, &chance))
+        for step in 0 ..< 10 {
+            let other = step % 3 == 2 ? before : Self.solid(.random(in: 0 ... 4, using: &chance), &chance)
+            let next = steps.randomElement(using: &chance)!(solid, other)
+            (before, solid) = (solid, next)
+            XCTAssertTrue(solid.isWatertight, "step \(step)")
+            XCTAssertLessThan(solid.polygons.count, 400, "step \(step)")
+        }
+    }
+
+    func testASolidLessWhatItWasMadeFromLeavesNothingThin() {
+        for (index, (a, b)) in Self.pairs.prefix(20).enumerated() {
+            let part = a.subtracting(b)
+            XCTAssertTrue(part.subtracting(a).polygons.isEmpty, "pair \(index)")
+            XCTAssertEqual(part.union(a).signedVolume, a.signedVolume, accuracy: 1e-8, "pair \(index)")
+        }
+    }
+
+    func testTheInsideAndTheOutsideOfASurfaceMeetInEqualCorners() {
+        for (index, (a, b)) in Self.pairs.prefix(20).enumerated() {
+            let marked = a.stencil(b)
+            XCTAssertTrue(marked.isWatertight, "pair \(index)")
+            XCTAssertEqual(marked.signedVolume, a.signedVolume, accuracy: 1e-8, "pair \(index)")
+        }
+    }
+
     func testAChainOfJoinsDoesNotSplinterItsFaces() {
         let cylinder = Mesh.cylinder(radius: 0.225, height: 1.2, slices: 8)
             .rotated(by: Rotation(roll: .halfPi)).translated(by: [0.45, 0, 0])

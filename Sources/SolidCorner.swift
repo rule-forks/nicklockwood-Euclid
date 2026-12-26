@@ -8,6 +8,7 @@ struct SolidCorner {
     var vertex: Vertex
     let source: Int
     let isReversed: Bool
+    var isInside = false
 }
 
 struct SolidSurface {
@@ -82,10 +83,13 @@ extension SolidSurface {
                 isCancelled: isCancelled
             )
         else { return nil }
-        return (
-            parts.inside.solidParts(from: polygons, isCancelled: isCancelled).polygons,
-            parts.outside.solidParts(from: polygons, isCancelled: isCancelled).polygons
-        )
+        let inside = parts.inside.map { corner in
+            var corner = corner
+            corner.isInside = true
+            return corner
+        }
+        let both = inside.appending(parts.outside).solidParts(from: polygons, isCancelled: isCancelled)
+        return (both.inside, both.polygons)
     }
 
     func cut(
@@ -106,7 +110,8 @@ extension SolidSurface {
                 isCancelled: isCancelled
             ).front
         else { return nil }
-        return front.solidParts(from: polygons, isCancelled: isCancelled)
+        let parts = front.solidParts(from: polygons, isCancelled: isCancelled)
+        return (parts.polygons, parts.caps)
     }
 
     private func blend(with other: SolidSurface?) -> (Mesh::Mesh<Vertex>.Blend<Double>) -> SolidCorner {
@@ -148,38 +153,43 @@ extension Mesh::Mesh where Vertex == SolidCorner {
     func solidParts(
         from sources: [Polygon],
         isCancelled: CancellationHandler
-    ) -> (polygons: [Polygon], caps: [[Euclid.Vertex]]) {
-        guard !isCancelled() else { return ([], []) }
+    ) -> (polygons: [Polygon], inside: [Polygon], caps: [[Euclid.Vertex]]) {
+        guard !isCancelled() else { return ([], [], []) }
         let cleaned =
             (try? cleaned(within: epsilon, position: \.place) { start, end, share, position in
                 SolidCorner(
                     vertex: start.vertex.lerp(end.vertex, share).withPosition(Vector(position)),
                     source: start.source,
-                    isReversed: start.isReversed
+                    isReversed: start.isReversed,
+                    isInside: start.isInside
                 )
             }) ?? self
         var groups = [SolidSource: [Polygon::Polygon<Index<SolidCorner>>]]()
         for face in cleaned.faces {
             groups[SolidSource(cleaned.vertices[Int(bitPattern: face.vertices[0])]), default: []].append(face)
         }
-        var whole = Set<SolidSource>()
+        var rings = [SolidSource: Polygon::Polygon<Index<SolidCorner>>]()
         var faces = [Polygon::Polygon<Index<SolidCorner>>]()
-        var cut = [SolidSource]()
-        for (index, entry) in groups.sorted(by: { $0.key < $1.key }).enumerated() {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() { return ([], []) }
-            let (key, group) = entry
-            if key.source >= 0, let ring = cleaned.ring(of: group, as: sources[key.source]) {
-                whole.insert(key)
-                faces.append(ring)
-            } else if key.source >= 0 {
-                cut.append(key)
-            } else {
-                faces += group
+        for (index, key) in groups.keys.sorted().enumerated() {
+            if index.isMultiple(of: cancellationCheckInterval), isCancelled() { return ([], [], []) }
+            guard let group = groups[key] else { continue }
+            if key.source >= 0 { rings[key] = cleaned.ring(of: group, as: sources[key.source]) } else { faces += group }
+        }
+        var whole = Set<SolidSource>()
+        var cut = [[SolidSource]]()
+        for sheet in groups.keys.filter({ $0.source >= 0 }).sheets(of: sources) {
+            guard !isCancelled() else { return ([], [], []) }
+            let divided = Set(sheet.filter { rings[$0] == nil }.flatMap { cleaned.sides(of: groups[$0] ?? []) })
+            let kept = sheet.filter { source in
+                rings[source].map { ring in cleaned.sides(of: [ring]).allSatisfy { !divided.contains($0.reversed) } } ?? false
             }
+            whole.formUnion(kept)
+            faces += kept.compactMap { rings[$0] }
+            cut.append(sheet.filter { !whole.contains($0) })
         }
         var welded = [SolidPlace: Index<SolidCorner>]()
-        for (number, sheet) in cut.sheets(of: sources).enumerated() {
-            guard !isCancelled() else { return ([], []) }
+        for (number, sheet) in cut.enumerated() {
+            guard !isCancelled() else { return ([], [], []) }
             for face in sheet.flatMap({ groups[$0] ?? [] }) {
                 faces.append(
                     face.map { index in
@@ -194,12 +204,17 @@ extension Mesh::Mesh where Vertex == SolidCorner {
                 )
             }
         }
-        guard let restored = try? Self(vertices: cleaned.vertices, faces: faces) else { return ([], []) }
-        let joined = (try? restored.joined(within: epsilon, position: \.place)) ?? restored
-        var polygons = [Polygon]()
+        guard let restored = try? Self(vertices: cleaned.vertices, faces: faces) else { return ([], [], []) }
+        let joined =
+            (try? restored.joined(within: epsilon, position: \.place) { corner, others, weights in
+                !whole.contains(SolidSource(corner))
+                    && Euclid.Vertex(others.map(\.vertex), weights: weights, at: corner.vertex.position)
+                        .isApproximatelyEqual(to: corner.vertex)
+            }) ?? restored
+        var (polygons, inside) = ([Polygon](), [Polygon]())
         var caps = [[Euclid.Vertex]]()
         for (index, face) in joined.faces.enumerated() {
-            if index.isMultiple(of: cancellationCheckInterval), isCancelled() { return ([], []) }
+            if index.isMultiple(of: cancellationCheckInterval), isCancelled() { return ([], [], []) }
             let corners = face.vertices.map { joined.vertices[Int(bitPattern: $0)] }
             let key = SolidSource(corners[0])
             guard key.source >= 0 else {
@@ -207,18 +222,27 @@ extension Mesh::Mesh where Vertex == SolidCorner {
                 continue
             }
             let source = key.isReversed ? sources[key.source].inverted() : sources[key.source]
-            if whole.contains(key) {
-                polygons.append(source)
-                continue
-            }
-            polygons += [Polygon](
-                solid: corners.map(\.vertex),
-                plane: source.plane,
-                material: source.material,
-                isCancelled: isCancelled
+            let parts =
+                whole.contains(key)
+                ? [source]
+                : [Polygon](
+                    solid: corners.map(\.vertex),
+                    plane: source.plane,
+                    material: source.material,
+                    isCancelled: isCancelled
+                )
+            if key.isInside { inside += parts } else { polygons += parts }
+        }
+        return (polygons, inside, caps)
+    }
+
+    private func sides(of faces: [Polygon::Polygon<Index<SolidCorner>>]) -> [SolidEdge] {
+        faces.flatMap(\.edges).map { edge in
+            SolidEdge(
+                start: vertices[Int(bitPattern: edge.start)].vertex.position,
+                end: vertices[Int(bitPattern: edge.end)].vertex.position
             )
         }
-        return (polygons, caps)
     }
 
     private func ring(
@@ -312,10 +336,12 @@ extension [[Vertex]] {
 private struct SolidSource: Hashable, Comparable {
     let source: Int
     let isReversed: Bool
+    let isInside: Bool
 
     init(_ corner: SolidCorner) {
         self.source = corner.source
         self.isReversed = corner.isReversed
+        self.isInside = corner.isInside
     }
 }
 
@@ -435,6 +461,7 @@ extension [SolidSource] {
             while first < sheets.count, sheets[first].plane.w < polygon.plane.w - planeEpsilon { first += 1 }
             if let index = sheets.indices[first...].first(where: {
                 sheets[$0].plane.isApproximatelyEqual(to: polygon.plane) && sheets[$0].material == polygon.material
+                    && sheets[$0].sources[0].isInside == source.isInside
             }) {
                 sheets[index].sources.append(source)
             } else {
@@ -453,7 +480,7 @@ extension SolidCorner {
 extension SolidSource {
 
     static func < (lhs: Self, rhs: Self) -> Bool {
-        lhs.source == rhs.source ? !lhs.isReversed && rhs.isReversed : lhs.source < rhs.source
+        (lhs.source, lhs.isReversed ? 1 : 0, lhs.isInside ? 1 : 0) < (rhs.source, rhs.isReversed ? 1 : 0, rhs.isInside ? 1 : 0)
     }
 }
 
@@ -481,4 +508,9 @@ extension Mesh {
         closedSurface(isCancelled: isCancelled)
             .cut(by: plane, cap: { Vertex($0, -plane.normal) }, isCancelled: isCancelled)
     }
+}
+
+extension SolidEdge {
+
+    var reversed: SolidEdge { SolidEdge(start: end, end: start) }
 }

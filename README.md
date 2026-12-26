@@ -72,6 +72,7 @@ The folder `Tests/Same Input` gives the original and the fork the same 10,000 in
 
 What is not compared there, because it is never the same:
 
+- In 120 random chains of ten steps, every third on the result before the last one, each of the fork's 1,200 results is closed. None has more than twice the faces of the original's, and the longest step took half a second.
 - The fork's results are closed: 8,997 of 9,000 joins, cuts, hulls and other results of solids, where the original has 5,994. The three others come from a solid that was not closed itself.
 - The number of faces of a result is another in most cases, and about one percent larger in all together. A hull has 13 percent fewer. An outline has fewer corners, because a corner on a straight side is left out unless it has a colour of its own.
 - A polygon with an inward corner stays whole when a plane cuts it. The original gives convex pieces. `tessellate()` gives another number of pieces, mostly a smaller one.
@@ -82,7 +83,6 @@ What is not compared there, because it is never the same:
 
 Where the fork is worse, and a repair is planned:
 
-- A chain of about seven or more operations, each on the results before it, can split its faces into thousands and become slow or open. That happened to some of 120 random chains of ten, and to none of the chains of three above.
 - An inset by more than half the thickness of a wall takes longer. Of 1,199 random solids the slowest took 28 seconds, a turned one with a waist, and most took less than a tenth of a second.
 - Joining or cutting two small solids takes about 25 to 35 times as long, 5 to 7 milliseconds for 0.2.
 
