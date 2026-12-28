@@ -129,7 +129,7 @@ extension Double {
 
 // MARK: Vertex utilities
 
-extension Collection<Vertex> {
+extension Swift.Collection<Vertex> {
     /// A vector representation of the area of the polygon formed by the points
     /// Magnitude is polygon area; direction is polygon normal
     var vectorArea: Vector {
@@ -207,7 +207,7 @@ extension [Vertex] {
     }
 }
 
-func verticesAreDegenerate(_ vertices: some Collection<Vertex>) -> Bool {
+func verticesAreDegenerate(_ vertices: some Swift.Collection<Vertex>) -> Bool {
     guard vertices.count > 2 else {
         return true
     }
@@ -228,7 +228,7 @@ func verticesAreCollinear(_ vertices: [Vertex]) -> Bool {
     return vertices.allSatisfy { line.intersects($0.position) }
 }
 
-func verticesAreConvex(_ vertices: some Collection<Vertex>) -> Bool {
+func verticesAreConvex(_ vertices: some Swift.Collection<Vertex>) -> Bool {
     guard vertices.count > 3 else {
         return vertices.count > 2
     }
@@ -949,7 +949,7 @@ func linePlaneIntersection(_ origin: Vector, _ direction: Vector, _ plane: Plane
 
 // MARK: Plane utilities
 
-extension Collection<Plane> {
+extension Swift.Collection<Plane> {
     /// Finds a least-squares intersection, using the reference point to constrain weak directions.
     func bestFitIntersection(near point: Vector) -> Vector? {
         guard !isEmpty else { return nil }
@@ -985,7 +985,7 @@ extension Collection<Plane> {
 
 // MARK: Path utilities
 
-extension Collection<PathPoint> {
+extension Swift.Collection<PathPoint> {
     /// A vector representation of the area of the polygon formed by the points
     /// Magnitude is polygon area; direction is polygon normal
     var vectorArea: Vector {
@@ -1010,13 +1010,13 @@ extension Collection<PathPoint> {
 
 /// Sanitize a set of path points by removing duplicates and invalid points
 /// Should be safe to use on sets of points representing a compound path (with subpaths)
-func sanitizePoints(_ points: some Collection<PathPoint>) -> [PathPoint] {
+func sanitizePoints(_ points: some Swift.Collection<PathPoint>) -> [PathPoint] {
     sanitizePoints(points, point: \.self)
 }
 
 /// Sanitizes path points through a key path while preserving the other fields of retained elements.
 func sanitizePoints<Element>(
-    _ points: some Collection<Element>,
+    _ points: some Swift.Collection<Element>,
     point: WritableKeyPath<Element, PathPoint>
 ) -> [Element] {
     var result = [Element]()

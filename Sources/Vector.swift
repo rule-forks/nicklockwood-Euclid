@@ -207,7 +207,7 @@ public extension Vector {
     /// - Parameter components: An array of vector components.
     ///
     /// Omitted values default to `0` and extra components are ignored.
-    init<T: Collection>(_ components: T) where T.Element == Double, T.Index == Int {
+    init<T: Swift.Collection>(_ components: T) where T.Element == Double, T.Index == Int {
         let i = components.startIndex
         switch components.count {
         case 0: self = .zero
@@ -222,7 +222,7 @@ public extension Vector {
     ///
     /// Omitted values are set equal to the first value specified.
     /// If no values are specified, the size defaults to ``one``.
-    init<T: Collection>(size components: T) where T.Element == Double, T.Index == Int {
+    init<T: Swift.Collection>(size components: T) where T.Element == Double, T.Index == Int {
         let i = components.startIndex
         switch components.count {
         case 0: self = .one

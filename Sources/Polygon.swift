@@ -268,7 +268,7 @@ public extension Polygon {
     ///   - material: An optional ``Material-swift.typealias`` to use for the polygon.
     /// - Note: Vertex normals will be set to match the overall face normal of the polygon.
     ///   Texture coordinates will be set to zero. Vertex colors will be defaulted to white.
-    init?(_ vertices: some Collection<Vector>, material: Material? = nil) {
+    init?(_ vertices: some Swift.Collection<Vector>, material: Material? = nil) {
         self.init(vertices.map(Vertex.init), material: material)
     }
 
@@ -528,7 +528,7 @@ extension Polygon {
     }
 }
 
-extension Collection<LineSegment> {
+extension Swift.Collection<LineSegment> {
     /// Set of all unique start/end points in edge collection.
     var endPoints: Set<Vector> {
         var endPoints = Set<Vector>()
@@ -746,7 +746,7 @@ extension [Polygon] {
     }
 }
 
-extension Collection<Polygon> {
+extension Swift.Collection<Polygon> {
     /// Does any polygon include texture coordinates?
     var hasTexcoords: Bool {
         contains(where: \.hasTexcoords)
@@ -1727,7 +1727,7 @@ private extension Int {
     }
 }
 
-private extension Collection<Polygon> {
+private extension Swift.Collection<Polygon> {
     typealias EdgeIndexMap = [LineSegment: [(index: Index, sign: Int)]]
 
     /// Returns a map of undirected polygon edges to the polygons that contain them.

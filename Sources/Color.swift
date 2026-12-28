@@ -205,7 +205,7 @@ public extension Color {
     /// LA
     /// RGB
     /// RGBA
-    init?<T: Collection>(_ components: T) where T.Element == Double, T.Index == Int {
+    init?<T: Swift.Collection>(_ components: T) where T.Element == Double, T.Index == Int {
         guard (1 ... 4).contains(components.count) else {
             return nil
         }
@@ -310,7 +310,7 @@ public extension Color {
     }
 }
 
-public extension Collection<Color> where Index == Int {
+public extension Swift.Collection<Color> where Index == Int {
     /// Interpolates the sRGB components and alpha between multiple colors.
     /// - Parameter t: The normalized extent of interpolation between all the colors, from 0 to 1.
     /// - Returns: The interpolated color.
@@ -340,7 +340,7 @@ extension Color: UnkeyedCodable {
 }
 
 extension Color {
-    init<T: Collection>(unchecked components: T) where T.Element == Double, T.Index == Int {
+    init<T: Swift.Collection>(unchecked components: T) where T.Element == Double, T.Index == Int {
         let i = components.startIndex
         switch components.count {
         case 1: self.init(white: components[i])

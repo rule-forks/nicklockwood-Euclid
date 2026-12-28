@@ -90,7 +90,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the union of the input meshes.
     static func union(
-        _ meshes: some Collection<Mesh>,
+        _ meshes: some Swift.Collection<Mesh>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         let meshes = meshes.filter { !$0.isEmpty }
@@ -173,7 +173,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the difference between the meshes.
     static func difference(
-        _ meshes: some Collection<Mesh>,
+        _ meshes: some Swift.Collection<Mesh>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         reduce(meshes, using: { $0.subtracting($1, isCancelled: $2) }, isCancelled)
@@ -219,7 +219,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation
     /// - Returns: A new mesh representing the XOR of the meshes.
     static func symmetricDifference(
-        _ meshes: some Collection<Mesh>,
+        _ meshes: some Swift.Collection<Mesh>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         merge(meshes, using: { $0.symmetricDifference($1, isCancelled: $2) }, isCancelled)
@@ -257,7 +257,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the intersection of the meshes.
     static func intersection(
-        _ meshes: some Collection<Mesh>,
+        _ meshes: some Swift.Collection<Mesh>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         let head = meshes.first ?? .empty, tail = meshes.dropFirst()
@@ -313,7 +313,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the result of stencilling.
     static func stencil(
-        _ meshes: some Collection<Mesh>,
+        _ meshes: some Swift.Collection<Mesh>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         reduce(meshes, using: { $0.stencil($1, isCancelled: $2) }, isCancelled)
@@ -345,7 +345,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the convex hull around the inputs.
     static func convexHull(
-        of meshes: some Collection<Mesh>,
+        of meshes: some Swift.Collection<Mesh>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         let meshes = meshes.filter { !$0.isEmpty }
@@ -380,7 +380,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the convex hull around the inputs.
     static func convexHull(
-        of polygons: some Collection<Polygon>,
+        of polygons: some Swift.Collection<Polygon>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         let polygons = Array(polygons)
@@ -396,7 +396,7 @@ public extension Mesh {
     ///   - material: An optional material to apply to the mesh.
     ///   - isCancelled: Callback used to cancel the operation.
     static func convexHull(
-        of paths: some Collection<Path>,
+        of paths: some Swift.Collection<Path>,
         material: Material? = nil,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
@@ -409,7 +409,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the convex hull around the inputs.
     static func convexHull(
-        of paths: some Collection<(path: Path, material: Material?)>,
+        of paths: some Swift.Collection<(path: Path, material: Material?)>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         let vertices = paths.lazy.flatMap { operand in
@@ -449,7 +449,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Note: The curvature of the point is currently ignored when calculating hull surface normals.
     static func convexHull(
-        of points: some Collection<PathPoint>,
+        of points: some Swift.Collection<PathPoint>,
         material: Material? = nil,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
@@ -462,7 +462,7 @@ public extension Mesh {
     ///   - material: An optional material to apply to the mesh.
     ///   - isCancelled: Callback used to cancel the operation.
     static func convexHull(
-        of vertices: some Collection<Vertex>,
+        of vertices: some Swift.Collection<Vertex>,
         material: Material? = nil,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
@@ -475,7 +475,7 @@ public extension Mesh {
     ///   - material: An optional material to apply to the mesh.
     ///   - isCancelled: Callback used to cancel the operation.
     static func convexHull(
-        of points: some Collection<Vector>,
+        of points: some Swift.Collection<Vector>,
         material: Material? = nil,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
@@ -492,7 +492,7 @@ public extension Mesh {
     ///   - material: An optional material to apply to the mesh.
     ///   - isCancelled: Callback used to cancel the operation.
     static func convexHull(
-        of edges: some Collection<LineSegment>,
+        of edges: some Swift.Collection<LineSegment>,
         material: Material? = nil,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
@@ -549,7 +549,7 @@ public extension Mesh {
     ///   - isCancelled: Callback used to cancel the operation.
     /// - Returns: A new mesh representing the Minkowski sum of all the inputs.
     static func minkowskiSum(
-        of meshes: some Collection<Mesh>,
+        of meshes: some Swift.Collection<Mesh>,
         isCancelled: CancellationHandler = { false }
     ) -> Mesh {
         let meshes = meshes.sorted {
@@ -1092,7 +1092,7 @@ private extension Mesh {
 
     /// Merge all the meshes into a single mesh using fn
     static func merge(
-        _ meshes: some Collection<Mesh>,
+        _ meshes: some Swift.Collection<Mesh>,
         using fn: (Mesh, Mesh, CancellationHandler) -> Mesh,
         _ isCancelled: CancellationHandler
     ) -> Mesh {
@@ -1107,7 +1107,7 @@ private extension Mesh {
 
     /// Merge each intersecting mesh after i into the mesh at index i using fn
     static func reduce(
-        _ meshes: some Collection<Mesh>,
+        _ meshes: some Swift.Collection<Mesh>,
         using fn: (Mesh, Mesh, CancellationHandler) -> Mesh,
         _ isCancelled: CancellationHandler
     ) -> Mesh {
@@ -1183,7 +1183,7 @@ private extension Mesh {
 
 private extension Mesh {
     static func convexHull(
-        of vertices: some Sequence<(vertex: Vertex, material: Material?)>,
+        of vertices: some Swift.Sequence<(vertex: Vertex, material: Material?)>,
         fallbackMaterial: Material? = nil,
         _ isCancelled: CancellationHandler
     ) -> Mesh {
@@ -1250,7 +1250,7 @@ private extension Mesh {
 private extension Polygon {
     /// Create polygon from points with nearest matches in a vertex collection
     init?(
-        points: some Collection<Vector>,
+        points: some Swift.Collection<Vector>,
         verticesByPosition: [Vector: [HullVertexMatch]],
         faceNormal: Vector?,
         material: Polygon.Material?
@@ -1301,7 +1301,7 @@ private struct HullVertexMatch {
     let weight: Double
 }
 
-private extension Collection<Polygon> {
+private extension Swift.Collection<Polygon> {
     func correctingHullNormals() -> [Polygon] {
         arePlanar ? Array(self) : map { polygon in
             let normal = polygon.plane.normal
