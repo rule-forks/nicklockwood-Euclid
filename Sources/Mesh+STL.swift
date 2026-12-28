@@ -143,7 +143,7 @@ public extension Mesh {
             )
         }
         let header = try STL.Header(options.header.prefix(80).map(Byte.init(bitPattern:)))
-        let bytes = STL(header: header, facets: facets).binary
+        let bytes = try STL(header: header, facets: facets).binary
         try checkCancellation(isCancelled)
         return bytes.withUnsafeBytes { Data($0) }
     }
