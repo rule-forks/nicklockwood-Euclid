@@ -1,8 +1,8 @@
 # nicklockwood-Euclid
 
-Building this package gives a work under the AGPL 3.0 (`LICENSE`) or under rule.codes' commercial licence, sold at https://rule.codes.
+A fork of [nicklockwood/Euclid](https://github.com/nicklockwood/Euclid) 0.10.16: its API over rule.codes' packages. Not affiliated with nicklockwood.
 
-A fork of `nicklockwood/Euclid`. Not affiliated with `nicklockwood`.
+The original is the work of nicklockwood, under the MIT licence, and is available at the link above. Its code in this fork keeps that licence and its notice (`LICENSE-MIT`). rule.codes' own code is under the AGPL 3.0 only, so the package as a whole is under the AGPL 3.0 (`LICENSE`), or under the [commercial licence](https://rule.codes/licence), which is not on sale yet.
 
 The API of Nick Lockwood's [Euclid](https://github.com/nicklockwood/Euclid) 0.10.16, given over rule.codes' packages wherever they have a good replacement for its code. On rule.codes' packages stand its vectors, the trigonometry of its angles, the sRGB curve of its colours, the joining, cutting, hulls, sums and insets of its closed paths, the insets, triangles and convex pieces of its polygons, a polygon's split along a plane, the filling of closed paths, the inset of closed solids, the joining, cutting and intersecting of meshes, their parts in front of a plane or outside of another mesh, convex hulls and Minkowski sums, and the reading and writing of STL, PLY, OBJ, MTL and OFF files. The rest is the original's code, listed under What is kept. All of the original's API is there, on Linux and on Apple platforms, its bridges to Apple's frameworks included.
 
@@ -137,6 +137,11 @@ In these files a large part is the original's:
 - `Sources/Vector.swift`: ordering, ranges, tolerances and the stored form of a vector.
 - `Sources/Vertex.swift`: a value of the original's API.
 
+## Notice
+
+The sources, the tests and the documentation that come from the original are Nick Lockwood's and Euclid's contributors', under the MIT licence in `LICENSE-MIT`. Each file that comes from the original keeps its header.
+
 ## License
 
-This package's own code is under AGPL 3.0 only, in `LICENSE`. rule.codes sells a commercial licence for it at https://rule.codes. The sources, the tests and the documentation that come from the original are Nick Lockwood's and Euclid's contributors', under the MIT licence in `LICENSE-MIT`. Each file that comes from the original keeps its header.
+- rule.codes' own code: the AGPL 3.0 only (`LICENSE`), or the [commercial licence](https://rule.codes/licence), which is not on sale yet.
+- The original's code: the MIT licence (`LICENSE-MIT`).
